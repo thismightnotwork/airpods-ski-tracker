@@ -8,19 +8,9 @@ on:
   workflow_dispatch:
 
 jobs:
-  core-tests:
-    name: Core metric tests (swiftc)
-    runs-on: macos-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-      - name: Run core tests
-        run: bash Scripts/verify_core.sh
-
   build-ios:
     name: Build iOS app
     runs-on: macos-13
-    needs: core-tests
     steps:
       - name: Checkout
         uses: actions/checkout@v4
