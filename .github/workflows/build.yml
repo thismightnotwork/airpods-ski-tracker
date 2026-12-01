@@ -10,7 +10,7 @@ on:
 jobs:
   core-tests:
     name: Core metric tests (swiftc)
-    runs-on: macos-15
+    runs-on: macos-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -19,7 +19,7 @@ jobs:
 
   build-ios:
     name: Build iOS app
-    runs-on: macos-15
+    runs-on: macos-latest
     needs: core-tests
     steps:
       - name: Checkout
@@ -32,7 +32,14 @@ jobs:
           swift --version
 
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: |
+          curl -sL https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip \
+            -o /tmp/xcodegen.zip
+          rm -rf /tmp/xcodegen
+          unzip -o /tmp/xcodegen.zip -d /tmp/xcodegen
+          XCODEGEN=$(find /tmp/xcodegen -name xcodegen -type f | head -n 1)
+          chmod +x "$XCODEGEN"
+          echo "$(dirname "$XCODEGEN")" >> "$GITHUB_PATH"
 
       - name: Generate Xcode project
         run: xcodegen generate
@@ -42,7 +49,7 @@ jobs:
           xcodebuild \
             -project AirPodsSkiTracker.xcodeproj \
             -scheme AirPodsSkiTracker \
-            -destination 'generic/platform=iOS Simulator' \
+            -destination 'platform=iOS Simulator,name=iPhone 16' \
             -configuration Debug \
             CODE_SIGNING_ALLOWED=NO \
             build
