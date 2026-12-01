@@ -61,8 +61,8 @@ final class MotionManager {
             guard let m = motion else { return }
             let side: BootSide = {
                 switch m.sensorLocation {
-                case .left: return .left
-                case .right: return .right
+                case .headphoneLeft: return .left
+                case .headphoneRight: return .right
                 default: return .unknown
                 }
             }()
