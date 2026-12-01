@@ -1,0 +1,7 @@
+{
+  "name": "airpods-motion",
+  "platforms": ["ios"],
+  "ios": {
+    "modules": ["AirPodsMotionModule"]
+  }
+}

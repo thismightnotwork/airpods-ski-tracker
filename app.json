@@ -1,0 +1,36 @@
+{
+  "expo": {
+    "name": "AirPods Ski Tracker",
+    "slug": "airpods-ski-tracker",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "splash": {
+      "image": "./assets/splash.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#ffffff"
+    },
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.airpodsskitracker.app",
+      "infoPlist": {
+        "NSMotionUsageDescription": "AirPods Ski Tracker reads motion from your AirPods (mounted on your ski boots) to measure edge angle, turn shape, and g-force.",
+        "NSLocationWhenInUseUsageDescription": "Location is used to track your run, estimate slope, and segment turns.",
+        "NSLocationAlwaysAndWhenInUseUsageDescription": "Background location keeps recording your run while the phone is in your pocket.",
+        "UIBackgroundModes": ["location"]
+      }
+    },
+    "plugins": [
+      "expo-router",
+      "expo-sqlite",
+      "./modules/airpods-motion"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "cfe8a694-bd2d-4077-8f05-3d4d091533b9"
+      }
+    },
+    "scheme": "airpodsskitracker"
+  }
+}
