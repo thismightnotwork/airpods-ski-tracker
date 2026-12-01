@@ -39,7 +39,8 @@ final class MotionManager: NSObject {
     /// Optional raw-motion tap for the Phase 0 validation spike (CSV logging).
     var onRawMotion: ((CMDeviceMotion) -> Void)?
 
-    init() {
+    override init() {
+        super.init()
         manager.delegate = self
         queue.name = "airpods.motion"
         queue.maxConcurrentOperationCount = 1
