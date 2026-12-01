@@ -6,7 +6,7 @@ workflows:
     max_build_duration: 60
     environment:
       # Codemagic provides Xcode on macOS instances
-      xcode: 15.4
+      xcode: latest
       vars:
         BUNDLE_ID: "com.airpodsskitracker.app"
     scripts:
