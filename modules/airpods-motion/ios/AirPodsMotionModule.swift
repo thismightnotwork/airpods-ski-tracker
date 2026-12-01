@@ -68,6 +68,6 @@ public class AirPodsMotionModule: Module {
 }
 
 extension AirPodsMotionModule: CMHeadphoneMotionManagerDelegate {
-    public func headphoneMotionManagerDidConnect(_ manager: CMHeadphoneMotionManager) {}
-    public func headphoneMotionManagerDidDisconnect(_ manager: CMHeadphoneMotionManager) {}
+    @objc public func headphoneMotionManagerDidConnect(_ manager: CMHeadphoneMotionManager) {}
+    @objc public func headphoneMotionManagerDidDisconnect(_ manager: CMHeadphoneMotionManager) {}
 }
