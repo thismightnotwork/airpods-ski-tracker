@@ -5,6 +5,8 @@ struct ContentView: View {
         TabView {
             RecordingView()
                 .tabItem { Label("Record", systemImage: "record.circle") }
+            ValidationView()
+                .tabItem { Label("Validate", systemImage: "waveform.path.ecg") }
             HistoryView()
                 .tabItem { Label("History", systemImage: "clock") }
             SettingsView()

@@ -14,6 +14,9 @@ struct SettingsView: View {
                 }
                 Section("Permissions") {
                     Text("Motion & Location are required. Grant in Settings if prompted.")
+                    Text("Tip: use the Validate tab to capture a raw sensor CSV before your first ski day.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
                 Section("About") {
                     Text("AirPods Ski Tracker v1.0 — record & review. Edge angles are estimates relative to gravity; slope correction uses GPS + barometric altitude.")

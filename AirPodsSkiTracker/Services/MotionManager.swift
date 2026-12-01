@@ -1,5 +1,6 @@
 import Foundation
 import CoreMotion
+import Observation
 
 /// A single motion sample from one boot (one AirPod).
 struct BootSample {
@@ -10,9 +11,10 @@ struct BootSample {
     let yaw: Double
     let userAccelMagnitude: Double
     let rotationRateMagnitude: Double
+    let sensorLocationRaw: Int
 }
 
-enum BootSide { case left, right, unknown }
+enum BootSide: String, CaseIterable { case left, right, unknown }
 
 @Observable
 final class MotionManager {
@@ -26,12 +28,16 @@ final class MotionManager {
     var isConnected: Bool = false
     var lastError: String?
 
+    /// Baseline roll (radians) captured during calibration, per side.
     var baselineRoll: [BootSide: Double] = [:]
 
     var samples: [BootSample] = []
-    private let maxSamples = 60 * 25
+    private let maxSamples = 60 * 60 // ~1 hour at ~1 Hz min; actual ~12 Hz
 
     var onSample: ((BootSample) -> Void)?
+
+    /// Optional raw-motion tap for the Phase 0 validation spike (CSV logging).
+    var onRawMotion: ((CMDeviceMotion) -> Void)?
 
     init() {
         manager.delegate = self
@@ -70,12 +76,16 @@ final class MotionManager {
                 pitch: att.pitch,
                 yaw: att.yaw,
                 userAccelMagnitude: sqrt(ua.x*ua.x + ua.y*ua.y + ua.z*ua.z),
-                rotationRateMagnitude: sqrt(rr.x*rr.x + rr.y*rr.y + rr.z*rr.z)
+                rotationRateMagnitude: sqrt(rr.x*rr.x + rr.y*rr.y + rr.z*rr.z),
+                sensorLocationRaw: m.sensorLocation.rawValue
             )
             DispatchQueue.main.async {
                 self.samples.append(sample)
-                if self.samples.count > self.maxSamples { self.samples.removeFirst(self.samples.count - self.maxSamples) }
+                if self.samples.count > self.maxSamples {
+                    self.samples.removeFirst(self.samples.count - self.maxSamples)
+                }
                 self.onSample?(sample)
+                self.onRawMotion?(m)
             }
         }
         DispatchQueue.main.async { self.isConnected = true }
@@ -88,9 +98,13 @@ final class MotionManager {
         DispatchQueue.main.async { self.isConnected = false }
     }
 
+    func clearSamples() {
+        samples.removeAll()
+    }
+
     func calibrate(samples window: [BootSample]) {
         var sums: [BootSide: (sum: Double, n: Int)] = [:]
-        for s in window {
+        for s in window where s.side != .unknown {
             var e = sums[s.side] ?? (0, 0)
             e.sum += s.roll
             e.n += 1
@@ -101,6 +115,7 @@ final class MotionManager {
         }
     }
 
+    /// Baseline-corrected edge angle in degrees (signed). Positive = one direction.
     func edgeAngleDegrees(_ sample: BootSample) -> Double {
         let base = baselineRoll[sample.side] ?? 0
         return (sample.roll - base) * 180.0 / .pi
