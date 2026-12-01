@@ -17,7 +17,7 @@ struct BootSample {
 enum BootSide: String, CaseIterable { case left, right, unknown }
 
 @Observable
-final class MotionManager {
+final class MotionManager: NSObject {
     static let shared = MotionManager()
 
     private let manager = CMHeadphoneMotionManager()
@@ -123,10 +123,10 @@ final class MotionManager {
 }
 
 extension MotionManager: CMHeadphoneMotionManagerDelegate {
-    func headphoneMotionManagerDidConnect(_ manager: CMHeadphoneMotionManager) {
+    @objc func headphoneMotionManagerDidConnect(_ manager: CMHeadphoneMotionManager) {
         DispatchQueue.main.async { self.isConnected = true }
     }
-    func headphoneMotionManagerDidDisconnect(_ manager: CMHeadphoneMotionManager) {
+    @objc func headphoneMotionManagerDidDisconnect(_ manager: CMHeadphoneMotionManager) {
         DispatchQueue.main.async { self.isConnected = false }
     }
 }
