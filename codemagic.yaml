@@ -1,0 +1,55 @@
+# Codemagic configuration for AirPods Ski Tracker
+# Docs: https://docs.codemagic.io/yaml-basic-configuration/
+workflows:
+  ios-build:
+    name: Build iOS app
+    max_build_duration: 60
+    environment:
+      # Codemagic provides Xcode on macOS instances
+      xcode: 15.4
+      vars:
+        BUNDLE_ID: "com.airpodsskitracker.app"
+    scripts:
+      - name: Install XcodeGen
+        script: |
+          brew install xcodegen
+      - name: Generate Xcode project
+        script: |
+          xcodegen generate
+      - name: Set up code signing
+        script: |
+          # Codemagic's automatic code signing needs an Apple Developer account.
+          # Configure credentials in the Codemagic UI (Teams -> Integrations -> Apple Developer)
+          # or set up manual signing with a certificate + provisioning profile.
+          # For a free-Apple-ID sideload build, skip signing here and sign locally with AltStore.
+          echo "Code signing step placeholder"
+      - name: Build iOS (simulator)
+        script: |
+          xcodebuild \
+            -project AirPodsSkiTracker.xcodeproj \
+            -scheme AirPodsSkiTracker \
+            -destination 'generic/platform=iOS Simulator' \
+            -configuration Debug \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+      - name: Build iOS (device, unsigned IPA)
+        script: |
+          # Produces an unsigned .app/.ipa for sideloading with AltStore/Sideloadly.
+          xcodebuild \
+            -project AirPodsSkiTracker.xcodeproj \
+            -scheme AirPodsSkiTracker \
+            -configuration Release \
+            -sdk iphoneos \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            build
+    artifacts:
+      - build/ios/iphoneos/*.app
+      - AirPodsSkiTracker.xcodeproj
+    # To publish to TestFlight, uncomment and configure Apple credentials in Codemagic UI:
+    # publishing:
+    #   app_store_connect:
+    #     api_key: $APP_STORE_CONNECT_PRIVATE_KEY
+    #     key_id: $APP_STORE_CONNECT_KEY_IDENTIFIER
+    #     issuer_id: $APP_STORE_CONNECT_ISSUER_ID
+    #     submit_to_testflight: true
