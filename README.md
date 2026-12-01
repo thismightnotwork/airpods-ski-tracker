@@ -32,7 +32,16 @@ v1 = record & review (no real-time coaching).
 - AirPods are not weatherproof; use a waterproof pouch + leash.
 - ~5 h battery; charge between sessions.
 
-## Project layout
+## Cloud build (Codemagic)
+If your Mac can't run Xcode 15+ (macOS 12 or older), build in the cloud:
+1. Sign up at https://codemagic.io (free tier available).
+2. Connect this GitHub repo.
+3. Codemagic auto-detects `codemagic.yaml`.
+4. Run the `ios-build` workflow. It builds an unsigned IPA for sideloading.
+5. Install on iPhone via AltStore or Sideloadly (free Apple ID; 7-day cert expiry, auto-refreshed by AltStore).
+
+For TestFlight/App Store distribution, configure Apple Developer credentials in the Codemagic UI and uncomment the `publishing` block in `codemagic.yaml`.
+
 ```
 AirPodsSkiTracker/
   AirPodsSkiTrackerApp.swift
