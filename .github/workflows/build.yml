@@ -8,9 +8,19 @@ on:
   workflow_dispatch:
 
 jobs:
+  core-tests:
+    name: Core metric tests (swiftc)
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Run core tests
+        run: bash Scripts/verify_core.sh
+
   build-ios:
     name: Build iOS app
     runs-on: macos-15
+    needs: core-tests
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -22,11 +32,7 @@ jobs:
           swift --version
 
       - name: Install XcodeGen
-        run: |
-          curl -sL https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip -o /tmp/xcodegen.zip
-          unzip -o /tmp/xcodegen.zip -d /tmp/xcodegen
-          chmod +x /tmp/xcodegen/bin/xcodegen
-          echo "/tmp/xcodegen/bin" >> $GITHUB_PATH
+        run: brew install xcodegen
 
       - name: Generate Xcode project
         run: xcodegen generate
