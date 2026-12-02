@@ -42,6 +42,9 @@ struct Boot3DView: UIViewRepresentable {
                 color: UIColor(red: 1.00, green: 0.54, blue: 0.16, alpha: 1),
                 podOnSide: 1
             )
+
+            super.init()
+
             setupScene()
         }
 
