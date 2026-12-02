@@ -70,9 +70,10 @@ struct RecordingView: View {
     /// Per-bud live indicator. AirPods stream motion from ONE bud at a time;
     /// the dot goes green only while that bud is actively delivering samples.
     private func budDot(side: BootSide, label: String) -> some View {
-        HStack(spacing: 4) {
+        let live = side == .left ? motion.hud.leftLive : motion.hud.rightLive
+        return HStack(spacing: 4) {
             Circle()
-                .fill(motion.isBudLive(side) ? Color.green : Color.gray.opacity(0.4))
+                .fill(live ? Color.green : Color.gray.opacity(0.4))
                 .frame(width: 8, height: 8)
             Text(label)
                 .font(.caption2)
@@ -85,8 +86,8 @@ struct RecordingView: View {
     private var swapHint: String? {
         guard recorder.isRecording, let run = recorder.currentRun else { return nil }
         guard Date().timeIntervalSince(run.startedAt) > 10 else { return nil }
-        let leftSeen = motion.lastSampleDateBySide[.left] != nil
-        let rightSeen = motion.lastSampleDateBySide[.right] != nil
+        let leftSeen = motion.hud.leftSeen
+        let rightSeen = motion.hud.rightSeen
         if leftSeen && !rightSeen {
             return "Only the LEFT bud is streaming. Drop the RIGHT bud in its case for ~3 s, then take it back out to hand the stream over."
         }
@@ -106,13 +107,13 @@ struct RecordingView: View {
     }
 
     private var statusColor: Color {
-        if motion.isReceiving { return .green }
+        if motion.hud.receiving { return .green }
         if motion.isAvailable { return .yellow }
         return .red
     }
 
     private var statusText: String {
-        if motion.isReceiving { return "Receiving motion data" }
+        if motion.hud.receiving { return "Receiving motion data" }
         if motion.isConnected { return "AirPods connected" }
         if motion.isAvailable { return "Waiting for AirPods motion…" }
         return "AirPods not connected"
@@ -144,7 +145,7 @@ struct RecordingView: View {
         VStack(spacing: 12) {
             Boot3DView(motion: motion)
                 .frame(height: 240)
-                .background(.regularMaterial)
+                .background(Color(.secondarySystemBackground))
                 .clipShape(RoundedRectangle(cornerRadius: 16))
             HStack(spacing: 24) {
                 bootAngleView(side: .left, label: "Left boot")
@@ -156,12 +157,13 @@ struct RecordingView: View {
     private func bootAngleView(side: BootSide, label: String) -> some View {
         // Real angle when this bud streams; otherwise estimate from the other
         // boot (same roll plane). Display-only — metrics use measured data.
-        let live = motion.isBudLive(side)
-        let last = motion.samples.last(where: { $0.side == side })
-        let other: BootSide = side == .left ? .right : .left
-        let otherLast = motion.samples.last(where: { $0.side == other })
-        let isEstimated = last == nil && otherLast != nil && motion.isBudLive(other)
-        let angle = (last ?? (isEstimated ? otherLast : nil)).map { motion.edgeAngleDegrees($0) } ?? 0
+        // Values come from the throttled HUD (~4 Hz) so SwiftUI never
+        // re-renders per motion sample.
+        let isLeft = side == .left
+        let angle = isLeft ? motion.hud.leftAngle : motion.hud.rightAngle
+        let isEstimated = isLeft ? motion.hud.leftEstimated : motion.hud.rightEstimated
+        let live = isLeft ? motion.hud.leftLive : motion.hud.rightLive
+        let seen = isLeft ? motion.hud.leftSeen : motion.hud.rightSeen
         let shownLabel = isEstimated ? "\(label) (est.)" : label
         return VStack {
             Text(shownLabel)
@@ -173,9 +175,9 @@ struct RecordingView: View {
         }
         .frame(maxWidth: .infinity)
         .padding()
-        .background(.regularMaterial)
+        .background(Color(.secondarySystemBackground))
         .clipShape(RoundedRectangle(cornerRadius: 16))
-        .opacity(live || last != nil ? 1.0 : 0.75)
+        .opacity(live || seen ? 1.0 : 0.75)
     }
 
     private func statTile(title: String, value: String) -> some View {

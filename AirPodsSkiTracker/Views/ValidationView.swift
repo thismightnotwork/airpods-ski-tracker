@@ -7,6 +7,19 @@ struct ValidationView: View {
     @State private var isLogging = false
     @State private var recent: [BootSample] = []
     @State private var exportURL: URL?
+    /// Throttle box: the chart re-renders at most ~4 Hz even though samples
+    /// arrive at 12–25 Hz.
+    @State private var uiGate = UIThrottle()
+
+    final class UIThrottle {
+        var last = Date.distantPast
+        func allow(_ interval: TimeInterval = 0.25) -> Bool {
+            let now = Date()
+            guard now.timeIntervalSince(last) >= interval else { return false }
+            last = now
+            return true
+        }
+    }
 
     var body: some View {
         NavigationStack {
@@ -86,9 +99,10 @@ struct ValidationView: View {
     /// Per-bud live indicator. AirPods stream motion from ONE bud at a time;
     /// the dot goes green only while that bud is actively delivering samples.
     private func budDot(side: BootSide, label: String) -> some View {
-        HStack(spacing: 4) {
+        let live = side == .left ? motion.hud.leftLive : motion.hud.rightLive
+        return HStack(spacing: 4) {
             Circle()
-                .fill(motion.isBudLive(side) ? Color.green : Color.gray.opacity(0.4))
+                .fill(live ? Color.green : Color.gray.opacity(0.4))
                 .frame(width: 8, height: 8)
             Text(label)
                 .font(.caption2)
@@ -97,13 +111,13 @@ struct ValidationView: View {
     }
 
     private var statusColor: Color {
-        if motion.isReceiving { return .green }
+        if motion.hud.receiving { return .green }
         if motion.isAvailable { return .yellow }
         return .red
     }
 
     private var statusText: String {
-        if motion.isReceiving { return "Receiving motion data" }
+        if motion.hud.receiving { return "Receiving motion data" }
         if motion.isConnected { return "AirPods connected" }
         if motion.isAvailable { return "Waiting for AirPods motion…" }
         return "AirPods not connected"
@@ -117,6 +131,7 @@ struct ValidationView: View {
         }
         motion.onRawMotion = { m in logger.log(m) }
         motion.onSample = { s in
+            guard uiGate.allow() else { return }
             recent.append(s)
             if recent.count > 500 { recent.removeFirst(recent.count - 500) }
         }

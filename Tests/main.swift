@@ -94,4 +94,75 @@ if ReplayMath.nearest(points: mp, side: 0, at: 1.0) == nil { print("PASS: neares
 // MotionPoint quat roundtrip
 assertEqual(mp[1].quat.vector.x, 0.1, "MotionPoint quat roundtrip", eps: 1e-9)
 
+// --- SkiMesh / BootMesh ---
+
+// Every undirected edge shared by exactly two triangles → closed, watertight mesh.
+func isClosed(_ m: MeshData) -> Bool {
+    var counts: [Int64: Int] = [:]
+    func key(_ a: Int32, _ b: Int32) -> Int64 {
+        let lo = Int64(min(a, b)), hi = Int64(max(a, b))
+        return (lo << 32) | hi
+    }
+    for g in m.groups {
+        var i = 0
+        while i + 2 < g.count {
+            let a = g[i], b = g[i + 1], c = g[i + 2]
+            for e in [key(a, b), key(b, c), key(c, a)] { counts[e, default: 0] += 1 }
+            i += 3
+        }
+    }
+    return counts.values.allSatisfy { $0 == 2 }
+}
+
+func checkMesh(_ m: MeshData, _ name: String) {
+    guard !m.groups.isEmpty else { print("FAIL: \(name) no groups"); exit(1) }
+    for g in m.groups where g.isEmpty {
+        print("FAIL: \(name) has an empty material group"); exit(1)
+    }
+    let maxIdx = m.groups.reduce(Int32(0)) { max($0, $1.max() ?? 0) }
+    if Int(maxIdx) >= m.positions.count {
+        print("FAIL: \(name) index out of bounds"); exit(1)
+    }
+    for p in m.positions where p.x.isNaN || p.y.isNaN || p.z.isNaN {
+        print("FAIL: \(name) NaN position"); exit(1)
+    }
+    for nrm in m.normals {
+        if abs(simd_length(nrm) - 1.0) > 1e-6 {
+            print("FAIL: \(name) non-unit normal"); exit(1)
+        }
+    }
+    if !isClosed(m) {
+        print("FAIL: \(name) not watertight (edges not shared by exactly 2 triangles)"); exit(1)
+    }
+    print("PASS: \(name) mesh valid (\(m.positions.count) verts, \(m.triangleCount) tris)")
+}
+
+let ski = SkiMesh.ski()
+checkMesh(ski, "ski")
+if ski.groups.count != 3 { print("FAIL: ski should have 3 material groups"); exit(1) }
+print("PASS: ski material groups (top/edges/base)")
+
+// Ski bounds: length along z, width within tip width, camber underfoot
+var minZ = Double.infinity, maxZ = -Double.infinity
+var maxY = -Double.infinity
+for p in ski.positions {
+    minZ = min(minZ, p.z); maxZ = max(maxZ, p.z); maxY = max(maxY, p.y)
+}
+assertEqual(maxZ - minZ, 1.7, "ski length spans 1.7 m", eps: 1e-6)
+assertEqual(maxY, 0.009 + 0.013, "ski top = camber + thickness at mid", eps: 1e-3)
+
+let shell = BootMesh.shell()
+checkMesh(shell, "boot shell")
+let cuff = BootMesh.cuff()
+checkMesh(cuff, "boot cuff")
+
+// Shell profile sanity: widest at forefoot, toe cap narrower
+let forefoot = shell.positions.filter { $0.z > 0.08 && $0.z < 0.12 }.map { abs($0.x) }
+let toe = shell.positions.filter { $0.z > 0.30 }.map { abs($0.x) }
+if let ffMax = forefoot.max(), let toeMax = toe.max(), ffMax <= toeMax + 1e-9 {
+    print("FAIL: forefoot should be wider than toe cap"); exit(1)
+} else {
+    print("PASS: forefoot wider than toe cap")
+}
+
 print("All core tests passed.")

@@ -70,6 +70,29 @@ final class MotionManager: NSObject {
     var samples: [BootSample] = []
     private let maxSamples = 60 * 60 // ~1 hour at ~1 Hz min; actual ~12 Hz
 
+    /// Most recent sample per bud — O(1) access for the 3D preview and HUD
+    /// (replaces repeated `samples.last(where:)` scans every frame).
+    private(set) var latestBySide: [BootSide: BootSample] = [:]
+
+    /// Whether a bud has EVER streamed this session (drives the swap hint).
+    private(set) var everSeenBySide: [BootSide: Bool] = [:]
+
+    /// Cheap UI snapshot, refreshed at most ~4 Hz. Views read this instead of
+    /// `samples` / `isBudLive()` so SwiftUI re-renders stay throttled.
+    struct HUD {
+        var receiving = false
+        var leftLive = false
+        var rightLive = false
+        var leftSeen = false
+        var rightSeen = false
+        var leftAngle: Double = 0
+        var rightAngle: Double = 0
+        var leftEstimated = false
+        var rightEstimated = false
+    }
+    private(set) var hud = HUD()
+    private var lastHudPublish = Date.distantPast
+
     var onSample: ((BootSample) -> Void)?
 
     /// Optional raw-motion tap for the Phase 0 validation spike (CSV logging).
@@ -125,9 +148,12 @@ final class MotionManager: NSObject {
                 self.lastSampleDate = Date()
                 if sample.side != .unknown {
                     self.lastSampleDateBySide[sample.side] = Date()
+                    self.latestBySide[sample.side] = sample
+                    self.everSeenBySide[sample.side] = true
                     self.activeSide = sample.side
                 }
                 if !self.isConnected { self.isConnected = true }
+                self.publishHUD()
                 self.onSample?(sample)
                 self.onRawMotion?(m)
             }
@@ -144,6 +170,7 @@ final class MotionManager: NSObject {
             self.isConnected = false
             self.lastSampleDate = nil
             self.activeSide = nil
+            self.hud = HUD()
         }
     }
 
@@ -151,6 +178,51 @@ final class MotionManager: NSObject {
     func isBudLive(_ side: BootSide, window: TimeInterval = 3.0) -> Bool {
         guard let last = lastSampleDateBySide[side] else { return false }
         return Date().timeIntervalSince(last) < window
+    }
+
+    /// Refreshes `hud`, throttled to ~4 Hz. Called on the main thread whenever
+    /// a sample arrives; recomputes only after the throttle window elapses.
+    private func publishHUD() {
+        let now = Date()
+        guard now.timeIntervalSince(lastHudPublish) >= 0.25 else { return }
+        lastHudPublish = now
+
+        var h = HUD()
+        if let last = lastSampleDate {
+            h.receiving = now.timeIntervalSince(last) < 2.5
+        }
+        h.leftSeen = everSeenBySide[.left] == true
+        h.rightSeen = everSeenBySide[.right] == true
+
+        func measuredAngle(_ side: BootSide) -> Double? {
+            guard let s = latestBySide[side] else { return nil }
+            let base = baselineRoll[side] ?? 0
+            return (s.roll - base) * 180.0 / .pi
+        }
+        /// Display-only estimate: while one bud streams, the other boot's roll
+        /// plane is nearly identical, so the streaming bud's angle stands in.
+        func estimatedAngle(_ side: BootSide) -> Double? {
+            let other: BootSide = side == .left ? .right : .left
+            guard isBudLive(other), let s = latestBySide[other] else { return nil }
+            let base = baselineRoll[other] ?? 0
+            return (s.roll - base) * 180.0 / .pi
+        }
+
+        if let a = measuredAngle(.left) {
+            h.leftAngle = a
+            h.leftLive = isBudLive(.left)
+        } else if let e = estimatedAngle(.left) {
+            h.leftAngle = e
+            h.leftEstimated = true
+        }
+        if let a = measuredAngle(.right) {
+            h.rightAngle = a
+            h.rightLive = isBudLive(.right)
+        } else if let e = estimatedAngle(.right) {
+            h.rightAngle = e
+            h.rightEstimated = true
+        }
+        hud = h
     }
 
     /// Starts updates if not already running; safe to call on view appear so
@@ -164,7 +236,6 @@ final class MotionManager: NSObject {
         samples.removeAll()
         lastSampleDate = nil
     }
-
     func calibrate(samples window: [BootSample]) {
         var sums: [BootSide: (sumRoll: Double, sumPitch: Double, sumYaw: Double, n: Int)] = [:]
         var quats: [BootSide: [simd_quatd]] = [:]

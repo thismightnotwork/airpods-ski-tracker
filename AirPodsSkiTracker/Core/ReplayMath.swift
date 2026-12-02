@@ -120,15 +120,23 @@ enum ReplayMath {
     /// `points` must be sorted by t. Returns nil when the side has no recent data.
     static func nearest(points: [MotionPoint], side: Int, at t: Double, tolerance: Double = 0.6) -> MotionPoint? {
         let sidePoints = points.filter { $0.side == side }
-        guard !sidePoints.isEmpty else { return nil }
+        return nearestIn(sidePoints, at: t, tolerance: tolerance)
+    }
+
+    /// Nearest point in an already side-filtered, time-sorted array — O(log n),
+    /// safe to call every animation frame.
+    static func nearestIn(_ points: [MotionPoint], at t: Double, tolerance: Double = 0.6) -> MotionPoint? {
+        guard let first = points.first, let last = points.last else { return nil }
+        if t <= first.t { return abs(first.t - t) <= tolerance ? first : nil }
+        if t >= last.t { return abs(last.t - t) <= tolerance ? last : nil }
         var lo = 0
-        var hi = sidePoints.count - 1
+        var hi = points.count - 1
         while hi - lo > 1 {
             let mid = (lo + hi) / 2
-            if sidePoints[mid].t <= t { lo = mid } else { hi = mid }
+            if points[mid].t <= t { lo = mid } else { hi = mid }
         }
-        let a = sidePoints[lo]
-        let b = sidePoints[hi]
+        let a = points[lo]
+        let b = points[hi]
         let best = abs(a.t - t) <= abs(b.t - t) ? a : b
         return abs(best.t - t) <= tolerance ? best : nil
     }

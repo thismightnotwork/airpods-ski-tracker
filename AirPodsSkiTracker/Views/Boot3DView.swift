@@ -11,7 +11,8 @@ struct Boot3DView: UIViewRepresentable {
         let view = SCNView()
         view.scene = context.coordinator.scene
         view.backgroundColor = .clear
-        view.antialiasingMode = .multisampling4X
+        // 2× MSAA is plenty at preview scale and much cheaper than 4×.
+        view.antialiasingMode = .multisampling2X
         view.isUserInteractionEnabled = false
         view.preferredFramesPerSecond = 30
         context.coordinator.attach()
@@ -26,14 +27,14 @@ struct Boot3DView: UIViewRepresentable {
 
     final class Coordinator: NSObject {
         let motion: MotionManager
-        let scene: SCNScene
+        let scene = SCNScene()
         let leftBoot: SkiBootNode
         let rightBoot: SkiBootNode
         private var displayLink: CADisplayLink?
+        private static let identityQuat = simd_quatd(ix: 0, iy: 0, iz: 0, r: 1)
 
         init(motion: MotionManager) {
             self.motion = motion
-            scene = SCNScene()
             leftBoot = SkiBootNode(
                 color: UIColor(red: 0.29, green: 0.56, blue: 0.85, alpha: 1),
                 podOnSide: -1
@@ -42,9 +43,7 @@ struct Boot3DView: UIViewRepresentable {
                 color: UIColor(red: 1.00, green: 0.54, blue: 0.16, alpha: 1),
                 podOnSide: 1
             )
-
             super.init()
-
             setupScene()
         }
 
@@ -61,45 +60,45 @@ struct Boot3DView: UIViewRepresentable {
         }
 
         @objc private func tick() {
+            // Nothing to drive until the buds stream; skips work entirely
+            // while the screen idles.
+            guard !motion.samples.isEmpty else { return }
             updatePose()
         }
 
         private func updatePose() {
-            let left = motion.samples.last(where: { $0.side == .left })
-            let right = motion.samples.last(where: { $0.side == .right })
-            applyBoot(leftBoot, side: .left, own: left, other: right)
-            applyBoot(rightBoot, side: .right, own: right, other: left)
+            applyBoot(leftBoot, side: .left)
+            applyBoot(rightBoot, side: .right)
         }
 
         /// Real pose when this side streams; otherwise estimate from the other
         /// boot (both boots share the same roll plane, so the streaming bud's
         /// baseline-relative attitude is a reasonable stand-in). The estimate
         /// is display-only — it never feeds turn detection or metrics.
-        private func applyBoot(_ boot: SkiBootNode, side: BootSide, own: BootSample?, other: BootSample?) {
-            if let s = own, let b = motion.baselines[side] {
+        private func applyBoot(_ boot: SkiBootNode, side: BootSide) {
+            let other: BootSide = side == .left ? .right : .left
+            if let s = motion.latestBySide[side], let b = motion.baselines[side] {
                 boot.applyRelative(SkiMetrics.relativeAttitude(current: s.quat, baseline: b.quat), ghost: false)
                 return
             }
-            let otherSide: BootSide = side == .left ? .right : .left
-            if let s = other, let b = motion.baselines[otherSide], motion.isBudLive(otherSide) {
+            if motion.isBudLive(other), let s = motion.latestBySide[other], let b = motion.baselines[other] {
                 boot.applyRelative(SkiMetrics.relativeAttitude(current: s.quat, baseline: b.quat), ghost: true)
                 return
             }
-            boot.apply(sample: nil, baseline: nil)
+            boot.applyRelative(Self.identityQuat, ghost: false)
         }
 
         private func setupScene() {
             scene.background.contents = UIColor.clear
 
-            // Floor
-            let floorGeometry = SCNFloor()
-            floorGeometry.reflectivity = 0
+            // Floor: a flat plane is much cheaper than SCNFloor + reflections.
+            let floorGeometry = SCNPlane(width: 14, height: 14)
             let floorMaterial = SCNMaterial()
             floorMaterial.diffuse.contents = UIColor(red: 0.05, green: 0.11, blue: 0.21, alpha: 1)
             floorGeometry.materials = [floorMaterial]
-            let floorNode = SCNNode()
-            floorNode.geometry = floorGeometry
-            floorNode.position = SCNVector3(0, -0.78, 0)
+            let floorNode = SCNNode(geometry: floorGeometry)
+            floorNode.eulerAngles = SCNVector3(-Float.pi / 2, 0, 0)
+            floorNode.position = SCNVector3(0, -0.72, 0)
             scene.rootNode.addChildNode(floorNode)
 
             // Boots (toes point forward, +Z)
@@ -142,7 +141,8 @@ struct Boot3DView: UIViewRepresentable {
     }
 }
 
-/// A stylized ski boot + ski built from SceneKit primitives.
+/// A detailed ski boot + ski generated from procedural meshes
+/// (sidecut, camber, rocker, metal edges, bindings, buckles).
 /// The anklePivot node sits at the ankle so rotations read like boot lean/turn.
 final class SkiBootNode: SCNNode {
     private let anklePivot = SCNNode()
@@ -160,34 +160,70 @@ final class SkiBootNode: SCNNode {
     private func build(color: UIColor, podOnSide: Float) {
         addChildNode(anklePivot)
 
+        let shellColor = color
         let dark = UIColor(red: 0.10, green: 0.13, blue: 0.20, alpha: 1)
+        let black = UIColor(white: 0.06, alpha: 1)
+        let metal = UIColor(red: 0.82, green: 0.84, blue: 0.88, alpha: 1)
+        let white = UIColor(white: 0.96, alpha: 1)
 
-        // Ski under the boot — tilts with it so edge angle is visible.
-        let ski = node(geometry: box(w: 0.16, h: 0.05, l: 2.4, r: 0.02, color: dark))
-        ski.position = SCNVector3(0, -0.70, 0)
+        // MARK: Ski — sidecut + camber + rocker + metal edges
+        let ski = meshNode(SkiMesh.ski(), materials: [
+            Self.material(shellColor, rough: 0.35),   // top sheet
+            Self.material(metal, rough: 0.25),        // metal edges
+            Self.material(black, rough: 0.9),         // base
+        ])
+        ski.position = SCNVector3(0, -0.66, 0.06)
         anklePivot.addChildNode(ski)
 
-        // Boot shell
-        let shell = node(geometry: box(w: 0.34, h: 0.50, l: 0.85, r: 0.10, color: color))
-        shell.position = SCNVector3(0, -0.35, 0.05)
+        // Bindings
+        let toePiece = node(geometry: box(w: 0.20, h: 0.06, l: 0.20, r: 0.02, color: dark))
+        toePiece.position = SCNVector3(0, -0.60, 0.18)
+        anklePivot.addChildNode(toePiece)
+
+        let heelPiece = node(geometry: box(w: 0.19, h: 0.055, l: 0.16, r: 0.02, color: dark))
+        heelPiece.position = SCNVector3(0, -0.605, -0.26)
+        anklePivot.addChildNode(heelPiece)
+
+        // MARK: Boot shell (lofted mesh)
+        let shell = meshNode(BootMesh.shell(), materials: [
+            Self.material(shellColor, rough: 0.45)
+        ])
         anklePivot.addChildNode(shell)
 
-        // Cuff around the shin (axis pointing forward)
-        let cuff = node(geometry: cylinder(radius: 0.20, height: 0.32, color: color))
-        cuff.eulerAngles = SCNVector3(Float.pi / 2, 0, 0)
-        cuff.position = SCNVector3(0, 0.00, -0.16)
+        // Cuff around the shin (tilted forward like a real flexing cuff)
+        let cuff = meshNode(BootMesh.cuff(), materials: [
+            Self.material(shellColor, rough: 0.45)
+        ])
+        cuff.eulerAngles = SCNVector3(0.14, 0, 0)
         anklePivot.addChildNode(cuff)
 
         // Tongue
-        let tongue = node(geometry: box(w: 0.24, h: 0.42, l: 0.09, r: 0.04, color: color))
-        tongue.position = SCNVector3(0, -0.10, 0.26)
-        tongue.eulerAngles = SCNVector3(-0.35, 0, 0)
+        let tongue = node(geometry: box(w: 0.20, h: 0.36, l: 0.07, r: 0.03, color: shellColor))
+        tongue.position = SCNVector3(0, -0.16, 0.155)
+        tongue.eulerAngles = SCNVector3(-0.30, 0, 0)
         anklePivot.addChildNode(tongue)
+
+        // Buckles on the outer side of the cuff (tilt with it)
+        for y in [0.06, 0.145, 0.225] {
+            let buckle = node(geometry: box(w: 0.028, h: 0.024, l: 0.05, r: 0.008, color: metal))
+            buckle.position = SCNVector3(podOnSide * 0.135, Float(y), -0.14)
+            cuff.addChildNode(buckle)
+        }
+
+        // Power strap band at the top of the cuff
+        let strap = node(geometry: cylinder(radius: 0.135, height: 0.035, color: white))
+        strap.position = SCNVector3(0, 0.27, -0.14)
+        cuff.addChildNode(strap)
 
         // AirPod marker strapped to the cuff.
         let pod = node(geometry: sphere(r: 0.085, color: .white))
-        pod.position = SCNVector3(podOnSide * 0.19, 0.06, -0.10)
+        pod.position = SCNVector3(podOnSide * 0.20, 0.10, -0.12)
         anklePivot.addChildNode(pod)
+
+        let podStrap = node(geometry: cylinder(radius: 0.012, height: 0.30, color: dark))
+        podStrap.eulerAngles = SCNVector3(0, 0, Float.pi / 2)
+        podStrap.position = SCNVector3(podOnSide * 0.20, 0.10, -0.12)
+        anklePivot.addChildNode(podStrap)
     }
 
     /// Smoothly drives the boot toward the sample's baseline-relative attitude.
@@ -213,11 +249,36 @@ final class SkiBootNode: SCNNode {
 
     // MARK: Geometry helpers
 
-    private func material(_ color: UIColor) -> SCNMaterial {
+    private static func material(_ color: UIColor, rough: CGFloat) -> SCNMaterial {
         let m = SCNMaterial()
         m.diffuse.contents = color
-        m.roughness.contents = 0.6
+        m.roughness.contents = rough
+        m.isDoubleSided = true
         return m
+    }
+
+    /// Wraps a pure-math MeshData into an SCNGeometry node.
+    private func meshNode(_ mesh: MeshData, materials: [SCNMaterial]) -> SCNNode {
+        let verts = mesh.positions.map {
+            SCNVector3(Float($0.x), Float($0.y), Float($0.z))
+        }
+        let norms = mesh.normals.map {
+            SCNVector3(Float($0.x), Float($0.y), Float($0.z))
+        }
+        let sources = [
+            SCNGeometrySource(vertices: verts),
+            SCNGeometrySource(normals: norms),
+        ]
+        let elements = mesh.groups.map {
+            SCNGeometryElement(indices: $0, primitiveType: .triangles)
+        }
+        let geometry = SCNGeometry(sources: sources, elements: elements)
+        geometry.materials = materials
+        return SCNNode(geometry: geometry)
+    }
+
+    private func material(_ color: UIColor) -> SCNMaterial {
+        Self.material(color, rough: 0.6)
     }
 
     private func box(w: CGFloat, h: CGFloat, l: CGFloat, r: CGFloat, color: UIColor) -> SCNGeometry {

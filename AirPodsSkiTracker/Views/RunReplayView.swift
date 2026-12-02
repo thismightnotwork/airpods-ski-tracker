@@ -98,7 +98,7 @@ struct ReplaySceneView: UIViewRepresentable {
         let view = SCNView()
         view.scene = context.coordinator.scene
         view.backgroundColor = .clear
-        view.antialiasingMode = .multisampling4X
+        view.antialiasingMode = .multisampling2X
         view.isUserInteractionEnabled = false
         view.preferredFramesPerSecond = 30
         context.coordinator.attach()
@@ -114,9 +114,21 @@ final class ReplayCoordinator: NSObject {
     private var points: [TrackPoint] = []
     private var positions: [SIMD3<Double>] = []
     private var motionLog: [MotionPoint] = []
+    /// Motion log pre-split per side (sorted by t) so playback lookups are
+    /// O(log n) instead of filtering the whole log every frame.
+    private var leftLog: [MotionPoint] = []
+    private var rightLog: [MotionPoint] = []
     private var skier = SCNNode()
     private var leanLeft = SCNNode()
     private var leanRight = SCNNode()
+    private var leftBoot = SkiBootNode(
+        color: UIColor(red: 0.29, green: 0.56, blue: 0.85, alpha: 1),
+        podOnSide: -1
+    )
+    private var rightBoot = SkiBootNode(
+        color: UIColor(red: 1.00, green: 0.54, blue: 0.16, alpha: 1),
+        podOnSide: 1
+    )
     private var cameraNode = SCNNode()
     private var displayLink: CADisplayLink?
     private var lastFrameTime: CFTimeInterval = 0
@@ -146,6 +158,8 @@ final class ReplayCoordinator: NSObject {
         if let data = run.motionLogData,
            let log = try? JSONDecoder().decode([MotionPoint].self, from: data) {
             motionLog = log.sorted { $0.t < $1.t }
+            leftLog = motionLog.filter { $0.side == 0 }
+            rightLog = motionLog.filter { $0.side == 1 }
         }
     }
 
@@ -183,10 +197,12 @@ final class ReplayCoordinator: NSObject {
         let path = ReplayMath.ribbon(vertices: positions, width: 1.6, lift: 0.08)
         addRibbon(path, color: UIColor(red: 0.25, green: 0.55, blue: 0.95, alpha: 1))
 
-        // Skier: two boots that lean with the recorded motion.
+        // Skier: two full ski+boot models that lean with the recorded motion.
         skier = SCNNode()
-        leanLeft = bootNode(color: UIColor(red: 0.29, green: 0.56, blue: 0.85, alpha: 1), offset: -0.22)
-        leanRight = bootNode(color: UIColor(red: 1.00, green: 0.54, blue: 0.16, alpha: 1), offset: 0.22)
+        leanLeft = SCNNode()
+        leanLeft.addChildNode(leftBoot)
+        leanRight = SCNNode()
+        leanRight.addChildNode(rightBoot)
         skier.addChildNode(leanLeft)
         skier.addChildNode(leanRight)
         skier.isHidden = true
@@ -234,26 +250,6 @@ final class ReplayCoordinator: NSObject {
         scene.rootNode.addChildNode(SCNNode(geometry: geometry))
     }
 
-    private func bootNode(color: UIColor, offset: Double) -> SCNNode {
-        let lean = SCNNode()
-        let shell = boxNode(w: 0.34, h: 0.5, l: 0.85, color: color)
-        shell.position = SCNVector3(x: Float(offset), y: 0, z: 0)
-        lean.addChildNode(shell)
-        let ski = boxNode(w: 0.16, h: 0.04, l: 2.0, color: UIColor(red: 0.10, green: 0.13, blue: 0.20, alpha: 1))
-        ski.position = SCNVector3(x: Float(offset), y: -0.3, z: 0)
-        lean.addChildNode(ski)
-        return lean
-    }
-
-    private func boxNode(w: Float, h: Float, l: Float, color: UIColor) -> SCNNode {
-        let g = SCNBox(width: CGFloat(w), height: CGFloat(h), length: CGFloat(l), chamferRadius: 0.05)
-        let m = SCNMaterial()
-        m.diffuse.contents = color
-        m.roughness.contents = 0.6
-        g.materials = [m]
-        return SCNNode(geometry: g)
-    }
-
     private func addMarker(at p: SIMD3<Double>, color: UIColor) {
         let cone = SCNCone(topRadius: 0.0, bottomRadius: 0.5, height: 1.6)
         let m = SCNMaterial()
@@ -270,18 +266,20 @@ final class ReplayCoordinator: NSObject {
         guard let hit = ReplayMath.interpolate(points: points, positions: positions, at: t) else { return }
         let pos = hit.position
         skier.isHidden = false
-        skier.position = SCNVector3(x: Float(pos.x), y: Float(pos.y), z: Float(pos.z))
+        // SkiBootNode's pivot is at the ankle with the ski ~0.66 m below, so
+        // lift the rig so the ski base rides on the slope surface.
+        skier.position = SCNVector3(x: Float(pos.x), y: Float(pos.y + 0.66), z: Float(pos.z))
         skier.simdOrientation = simd_quatf(angle: Float(hit.heading), axis: simd_float3(0, 1, 0))
 
-        if let l = ReplayMath.nearest(points: motionLog, side: 0, at: t) {
-            leanLeft.simdOrientation = Self.floatQuat(l.quat)
+        if let l = ReplayMath.nearestIn(leftLog, at: t) {
+            leftBoot.applyRelative(Self.doubleQuat(l.quat), ghost: false)
         } else {
-            leanLeft.simdOrientation = simd_quatf(ix: 0, iy: 0, iz: 0, r: 1)
+            leftBoot.applyRelative(Self.identityQuat, ghost: false)
         }
-        if let r = ReplayMath.nearest(points: motionLog, side: 1, at: t) {
-            leanRight.simdOrientation = Self.floatQuat(r.quat)
+        if let r = ReplayMath.nearestIn(rightLog, at: t) {
+            rightBoot.applyRelative(Self.doubleQuat(r.quat), ghost: false)
         } else {
-            leanRight.simdOrientation = simd_quatf(ix: 0, iy: 0, iz: 0, r: 1)
+            rightBoot.applyRelative(Self.identityQuat, ghost: false)
         }
 
         // Chase camera: behind and above, looking at the skier.
@@ -291,8 +289,10 @@ final class ReplayCoordinator: NSObject {
         cameraNode.look(at: skier.position)
     }
 
-    private static func floatQuat(_ q: simd_quatd) -> simd_quatf {
+    private static let identityQuat = simd_quatd(ix: 0, iy: 0, iz: 0, r: 1)
+
+    private static func doubleQuat(_ q: simd_quatf) -> simd_quatd {
         let v = q.vector
-        return simd_quatf(ix: Float(v.x), iy: Float(v.y), iz: Float(v.z), r: Float(v.w))
+        return simd_quatd(ix: Double(v.x), iy: Double(v.y), iz: Double(v.z), r: Double(v.w))
     }
 }
