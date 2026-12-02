@@ -24,7 +24,7 @@ struct Boot3DView: UIViewRepresentable {
         Coordinator(motion: motion)
     }
 
-    final class Coordinator {
+    final class Coordinator: NSObject {
         let motion: MotionManager
         let scene: SCNScene
         let leftBoot: SkiBootNode

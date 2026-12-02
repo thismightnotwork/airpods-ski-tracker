@@ -108,7 +108,7 @@ struct ReplaySceneView: UIViewRepresentable {
     func updateUIView(_ uiView: SCNView, context: Context) {}
 }
 
-final class ReplayCoordinator {
+final class ReplayCoordinator: NSObject {
     let scene = SCNScene()
     private let engine: ReplayEngine
     private var points: [TrackPoint] = []
