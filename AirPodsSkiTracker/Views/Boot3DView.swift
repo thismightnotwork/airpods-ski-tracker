@@ -140,9 +140,9 @@ struct Boot3DView: UIViewRepresentable {
 }
 
 /// A stylized ski boot + ski built from SceneKit primitives.
-/// The pivot sits at the ankle so rotations read like boot lean/turn.
+/// The anklePivot node sits at the ankle so rotations read like boot lean/turn.
 final class SkiBootNode: SCNNode {
-    private let pivot = SCNNode()
+    private let anklePivot = SCNNode()
     private var current = simd_quatd(ix: 0, iy: 0, iz: 0, r: 1)
 
     init(color: UIColor, podOnSide: Float) {
@@ -155,36 +155,36 @@ final class SkiBootNode: SCNNode {
     }
 
     private func build(color: UIColor, podOnSide: Float) {
-        addChildNode(pivot)
+        addChildNode(anklePivot)
 
         let dark = UIColor(red: 0.10, green: 0.13, blue: 0.20, alpha: 1)
 
         // Ski under the boot — tilts with it so edge angle is visible.
         let ski = node(geometry: box(w: 0.16, h: 0.05, l: 2.4, r: 0.02, color: dark))
         ski.position = SCNVector3(0, -0.70, 0)
-        pivot.addChildNode(ski)
+        anklePivot.addChildNode(ski)
 
         // Boot shell
         let shell = node(geometry: box(w: 0.34, h: 0.50, l: 0.85, r: 0.10, color: color))
         shell.position = SCNVector3(0, -0.35, 0.05)
-        pivot.addChildNode(shell)
+        anklePivot.addChildNode(shell)
 
         // Cuff around the shin (axis pointing forward)
         let cuff = node(geometry: cylinder(radius: 0.20, height: 0.32, color: color))
         cuff.eulerAngles = SCNVector3(Float.pi / 2, 0, 0)
         cuff.position = SCNVector3(0, 0.00, -0.16)
-        pivot.addChildNode(cuff)
+        anklePivot.addChildNode(cuff)
 
         // Tongue
         let tongue = node(geometry: box(w: 0.24, h: 0.42, l: 0.09, r: 0.04, color: color))
         tongue.position = SCNVector3(0, -0.10, 0.26)
         tongue.eulerAngles = SCNVector3(-0.35, 0, 0)
-        pivot.addChildNode(tongue)
+        anklePivot.addChildNode(tongue)
 
         // AirPod marker strapped to the cuff.
         let pod = node(geometry: sphere(r: 0.085, color: .white))
         pod.position = SCNVector3(podOnSide * 0.19, 0.06, -0.10)
-        pivot.addChildNode(pod)
+        anklePivot.addChildNode(pod)
     }
 
     /// Smoothly drives the boot toward the sample's baseline-relative attitude.
@@ -202,10 +202,10 @@ final class SkiBootNode: SCNNode {
     func applyRelative(_ target: simd_quatd, ghost: Bool) {
         current = SkiMetrics.slerp(current, target, t: 0.3)
         let v = current.vector
-        pivot.simdOrientation = simd_quatf(
+        anklePivot.simdOrientation = simd_quatf(
             ix: Float(v.x), iy: Float(v.y), iz: Float(v.z), r: Float(v.w)
         )
-        pivot.opacity = ghost ? 0.45 : 1.0
+        anklePivot.opacity = ghost ? 0.45 : 1.0
     }
 
     // MARK: Geometry helpers

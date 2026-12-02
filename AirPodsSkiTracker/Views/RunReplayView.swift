@@ -268,7 +268,7 @@ final class ReplayCoordinator {
         let pos = hit.position
         skier.isHidden = false
         skier.position = SCNVector3(x: Float(pos.x), y: Float(pos.y), z: Float(pos.z))
-        skier.simdOrientation = simd_quatd(angle: hit.heading, axis: simd_double3(0, 1, 0))
+        skier.simdOrientation = simd_quatf(angle: Float(hit.heading), axis: simd_float3(0, 1, 0))
 
         if let l = ReplayMath.nearest(points: motionLog, side: 0, at: t) {
             leanLeft.simdOrientation = Self.floatQuat(l.quat)
