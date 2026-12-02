@@ -7,6 +7,13 @@ struct RunDetailView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
+                if run.trackData != nil {
+                    NavigationLink(destination: RunReplayView(run: run)) {
+                        Label("3D Replay", systemImage: "play.rectangle.on.rectangle")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
                 summaryGrid
                 edgeChart
                 turnTable

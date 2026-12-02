@@ -87,6 +87,13 @@ final class RunRecorder {
     var distanceMeters: Double = 0
     var verticalDropMeters: Double = 0
 
+    // Replay capture
+    private var trackPoints: [TrackPoint] = []
+    private var motionLog: [MotionPoint] = []
+    private var runStart = Date()
+    private var lastLoggedMotionT: Double = -1
+    private let motionLogCap = 30000 // ~2.5 h at ~3.3 Hz
+
     init() { detector = TurnDetector(motion: motion) }
 
     func start() {
@@ -96,6 +103,10 @@ final class RunRecorder {
         distanceMeters = 0
         verticalDropMeters = 0
         lastLocation = nil
+        runStart = Date()
+        trackPoints = []
+        motionLog = []
+        lastLoggedMotionT = -1
         detector.reset()
         isRecording = true
 
@@ -105,6 +116,17 @@ final class RunRecorder {
             if let turn = self.detector.feed(sample: sample, speedMps: self.currentSpeedMps) {
                 r.turns.append(turn)
                 self.turnCount = r.turns.count
+            }
+            // Decimated baseline-relative motion log for the 3D replay.
+            let t = Date().timeIntervalSince(self.runStart)
+            if t - self.lastLoggedMotionT >= 0.3,
+               self.motionLog.count < self.motionLogCap,
+               sample.side != .unknown,
+               let baseline = self.motion.baselines[sample.side] {
+                self.lastLoggedMotionT = t
+                let rel = SkiMetrics.relativeAttitude(current: sample.quat, baseline: baseline.quat)
+                let side: Int = sample.side == .left ? 0 : 1
+                self.motionLog.append(MotionPoint(t: t, side: side, quat: rel))
             }
         }
 
@@ -121,6 +143,13 @@ final class RunRecorder {
                 self.lastLocation = loc
                 r.distanceMeters = self.distanceMeters
                 r.verticalDropMeters = self.verticalDropMeters
+                self.trackPoints.append(TrackPoint(
+                    lat: loc.coordinate.latitude,
+                    lon: loc.coordinate.longitude,
+                    alt: loc.altitude,
+                    t: Date().timeIntervalSince(self.runStart),
+                    speed: max(0, loc.speed)
+                ))
             }
         }
         locationManager.delegate = locationDelegate
@@ -146,6 +175,8 @@ final class RunRecorder {
         if let r = run {
             r.endedAt = .now
             r.turnCount = r.turns.count
+            r.trackData = try? JSONEncoder().encode(trackPoints)
+            r.motionLogData = try? JSONEncoder().encode(motionLog)
             r.distanceMeters = distanceMeters
             r.verticalDropMeters = verticalDropMeters
             if !r.turns.isEmpty {

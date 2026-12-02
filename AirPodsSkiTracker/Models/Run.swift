@@ -14,6 +14,10 @@ final class Run {
     var maxEdgeAngleDeg: Double
     var edgeSimilarity: Double // 0..1, L vs R
     var maxGForce: Double
+    /// GPS trail recorded during the run (JSON-encoded [TrackPoint]).
+    var trackData: Data?
+    /// Decimated baseline-relative motion log (JSON-encoded [MotionPoint]).
+    var motionLogData: Data?
     @Relationship(deleteRule: .cascade) var turns: [Turn]
 
     init(startedAt: Date = .now) {
@@ -27,6 +31,8 @@ final class Run {
         self.maxEdgeAngleDeg = 0
         self.edgeSimilarity = 0
         self.maxGForce = 0
+        self.trackData = nil
+        self.motionLogData = nil
         self.turns = []
     }
 }
