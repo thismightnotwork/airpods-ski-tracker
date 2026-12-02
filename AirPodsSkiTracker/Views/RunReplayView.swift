@@ -123,6 +123,9 @@ final class ReplayCoordinator: NSObject {
 
     init(run: Run, engine: ReplayEngine) {
         self.engine = engine
+
+        super.init()
+
         decode(run)
         if engine.hasTrack { buildScene() }
     }
