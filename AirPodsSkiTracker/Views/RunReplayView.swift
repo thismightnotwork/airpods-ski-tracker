@@ -3,6 +3,19 @@ import SceneKit
 import simd
 import Observation
 
+/// CADisplayLink retains its target; this proxy holds the coordinator weakly
+/// so the coordinator (and its scene) deallocates when SwiftUI removes the view.
+private final class ReplayLinkProxy: NSObject {
+    private weak var target: ReplayCoordinator?
+    init(target: ReplayCoordinator) {
+        self.target = target
+        super.init()
+    }
+    @objc func tick(_ link: CADisplayLink) {
+        target?.tick(link)
+    }
+}
+
 @Observable
 final class ReplayEngine {
     var isPlaying = false
@@ -165,13 +178,16 @@ final class ReplayCoordinator: NSObject {
 
     func attach() {
         guard displayLink == nil, engine.hasTrack else { return }
-        let link = CADisplayLink(target: self, selector: #selector(tick))
+        // Weak-proxy target so the coordinator can deallocate when SwiftUI
+        // removes the view (CADisplayLink retains its raw target).
+        let proxy = ReplayLinkProxy(target: self)
+        let link = CADisplayLink(target: proxy, selector: #selector(ReplayLinkProxy.tick))
         link.preferredFramesPerSecond = 30
         link.add(to: .main, forMode: .common)
         displayLink = link
     }
 
-    @objc private func tick(_ link: CADisplayLink) {
+    func tick(_ link: CADisplayLink) {
         let dt = lastFrameTime == 0 ? 0 : link.timestamp - lastFrameTime
         lastFrameTime = link.timestamp
         if engine.isPlaying {

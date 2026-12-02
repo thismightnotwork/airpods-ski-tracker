@@ -53,13 +53,16 @@ struct Boot3DView: UIViewRepresentable {
 
         func attach() {
             guard displayLink == nil else { return }
-            let link = CADisplayLink(target: self, selector: #selector(tick))
+            // Weak-proxy target: CADisplayLink retains its target, so without
+            // the proxy the coordinator could never deallocate.
+            let proxy = DisplayLinkProxy(target: self)
+            let link = CADisplayLink(target: proxy, selector: #selector(DisplayLinkProxy.tick))
             link.preferredFramesPerSecond = 30
             link.add(to: .main, forMode: .common)
             displayLink = link
         }
 
-        @objc private func tick() {
+        func tick() {
             // Nothing to drive until the buds stream; skips work entirely
             // while the screen idles.
             guard !motion.samples.isEmpty else { return }
@@ -138,6 +141,19 @@ struct Boot3DView: UIViewRepresentable {
             directionalNode.look(at: SCNVector3(0, -0.2, 0))
             scene.rootNode.addChildNode(directionalNode)
         }
+    }
+}
+
+/// CADisplayLink retains its target; this proxy holds the coordinator weakly
+/// so the coordinator (and its scene) deallocates when SwiftUI removes the view.
+private final class DisplayLinkProxy: NSObject {
+    private weak var target: Boot3DView.Coordinator?
+    init(target: Boot3DView.Coordinator) {
+        self.target = target
+        super.init()
+    }
+    @objc func tick(_ link: CADisplayLink) {
+        target?.tick()
     }
 }
 
