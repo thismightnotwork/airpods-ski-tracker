@@ -154,18 +154,28 @@ struct RecordingView: View {
     }
 
     private func bootAngleView(side: BootSide, label: String) -> some View {
+        // Real angle when this bud streams; otherwise estimate from the other
+        // boot (same roll plane). Display-only — metrics use measured data.
+        let live = motion.isBudLive(side)
         let last = motion.samples.last(where: { $0.side == side })
-        let angle = last.map { motion.edgeAngleDegrees($0) } ?? 0
+        let other: BootSide = side == .left ? .right : .left
+        let otherLast = motion.samples.last(where: { $0.side == other })
+        let isEstimated = last == nil && otherLast != nil && motion.isBudLive(other)
+        let angle = (last ?? (isEstimated ? otherLast : nil)).map { motion.edgeAngleDegrees($0) } ?? 0
+        let shownLabel = isEstimated ? "\(label) (est.)" : label
         return VStack {
-            Text(label).font(.caption).foregroundStyle(.secondary)
+            Text(shownLabel)
+                .font(.caption)
+                .foregroundStyle(isEstimated ? .orange : .secondary)
             Text(String(format: "%.0f°", angle))
                 .font(.system(size: 40, weight: .bold, design: .rounded))
-                .foregroundStyle(abs(angle) > 45 ? .orange : .primary)
+                .foregroundStyle(abs(angle) > 45 ? .orange : (isEstimated ? Color.primary.opacity(0.5) : .primary))
         }
         .frame(maxWidth: .infinity)
         .padding()
         .background(.regularMaterial)
         .clipShape(RoundedRectangle(cornerRadius: 16))
+        .opacity(live || last != nil ? 1.0 : 0.75)
     }
 
     private func statTile(title: String, value: String) -> some View {

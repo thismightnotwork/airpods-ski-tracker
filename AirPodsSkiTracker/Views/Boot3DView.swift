@@ -64,8 +64,25 @@ struct Boot3DView: UIViewRepresentable {
         private func updatePose() {
             let left = motion.samples.last(where: { $0.side == .left })
             let right = motion.samples.last(where: { $0.side == .right })
-            leftBoot.apply(sample: left, baseline: motion.baselines[.left])
-            rightBoot.apply(sample: right, baseline: motion.baselines[.right])
+            applyBoot(leftBoot, side: .left, own: left, other: right)
+            applyBoot(rightBoot, side: .right, own: right, other: left)
+        }
+
+        /// Real pose when this side streams; otherwise estimate from the other
+        /// boot (both boots share the same roll plane, so the streaming bud's
+        /// baseline-relative attitude is a reasonable stand-in). The estimate
+        /// is display-only — it never feeds turn detection or metrics.
+        private func applyBoot(_ boot: SkiBootNode, side: BootSide, own: BootSample?, other: BootSample?) {
+            if let s = own, let b = motion.baselines[side] {
+                boot.applyRelative(SkiMetrics.relativeAttitude(current: s.quat, baseline: b.quat), ghost: false)
+                return
+            }
+            let otherSide: BootSide = side == .left ? .right : .left
+            if let s = other, let b = motion.baselines[otherSide], motion.isBudLive(otherSide) {
+                boot.applyRelative(SkiMetrics.relativeAttitude(current: s.quat, baseline: b.quat), ghost: true)
+                return
+            }
+            boot.apply(sample: nil, baseline: nil)
         }
 
         private func setupScene() {
@@ -176,11 +193,19 @@ final class SkiBootNode: SCNNode {
         if let s = sample, let b = baseline {
             target = SkiMetrics.relativeAttitude(current: s.quat, baseline: b.quat)
         }
+        applyRelative(target, ghost: false)
+    }
+
+    /// Drives the boot toward a ready-made relative attitude.
+    /// `ghost` renders the boot translucent — used for the estimated pose of a
+    /// boot whose bud isn't currently streaming (display-only guess).
+    func applyRelative(_ target: simd_quatd, ghost: Bool) {
         current = SkiMetrics.slerp(current, target, t: 0.3)
         let v = current.vector
         pivot.simdOrientation = simd_quatf(
             ix: Float(v.x), iy: Float(v.y), iz: Float(v.z), r: Float(v.w)
         )
+        pivot.opacity = ghost ? 0.45 : 1.0
     }
 
     // MARK: Geometry helpers
