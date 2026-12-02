@@ -75,9 +75,24 @@ struct ValidationView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Spacer()
+            budDot(side: .left, label: "L bud")
+            budDot(side: .right, label: "R bud")
             Text(motion.isAvailable ? "Motion OK" : "Motion unavailable")
                 .font(.caption)
                 .foregroundStyle(motion.isAvailable ? .green : .red)
+        }
+    }
+
+    /// Per-bud live indicator. AirPods stream motion from ONE bud at a time;
+    /// the dot goes green only while that bud is actively delivering samples.
+    private func budDot(side: BootSide, label: String) -> some View {
+        HStack(spacing: 4) {
+            Circle()
+                .fill(motion.isBudLive(side) ? Color.green : Color.gray.opacity(0.4))
+                .frame(width: 8, height: 8)
+            Text(label)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
         }
     }
 

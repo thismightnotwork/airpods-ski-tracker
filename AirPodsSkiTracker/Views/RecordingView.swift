@@ -7,6 +7,7 @@ struct RecordingView: View {
     @State private var motion = MotionManager.shared
     @State private var calibrationSamples: [BootSample] = []
     @State private var isCalibrating = false
+    @State private var waitingForBud = false
     @State private var calibrationCountdown = 3
     @State private var calibrationTimer: Timer?
 
@@ -14,6 +15,13 @@ struct RecordingView: View {
         NavigationStack {
             VStack(spacing: 24) {
                 connectionStatus
+
+                if let hint = swapHint {
+                    Text(hint)
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .multilineTextAlignment(.center)
+                }
 
                 if isCalibrating {
                     calibrationView
@@ -51,10 +59,50 @@ struct RecordingView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Spacer()
+            budDot(side: .left, label: "L bud")
+            budDot(side: .right, label: "R bud")
             Text(motion.isAvailable ? "Motion OK" : "Motion unavailable")
                 .font(.caption)
                 .foregroundStyle(motion.isAvailable ? .green : .red)
         }
+    }
+
+    /// Per-bud live indicator. AirPods stream motion from ONE bud at a time;
+    /// the dot goes green only while that bud is actively delivering samples.
+    private func budDot(side: BootSide, label: String) -> some View {
+        HStack(spacing: 4) {
+            Circle()
+                .fill(motion.isBudLive(side) ? Color.green : Color.gray.opacity(0.4))
+                .frame(width: 8, height: 8)
+            Text(label)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    /// Shown when one bud has never streamed this session: the user needs to
+    /// trigger a bud handover manually (drop it in the case, take it back out).
+    private var swapHint: String? {
+        guard recorder.isRecording, let run = recorder.currentRun else { return nil }
+        guard Date().timeIntervalSince(run.startedAt) > 10 else { return nil }
+        let leftSeen = motion.lastSampleDateBySide[.left] != nil
+        let rightSeen = motion.lastSampleDateBySide[.right] != nil
+        if leftSeen && !rightSeen {
+            return "Only the LEFT bud is streaming. Drop the RIGHT bud in its case for ~3 s, then take it back out to hand the stream over."
+        }
+        if rightSeen && !leftSeen {
+            return "Only the RIGHT bud is streaming. Drop the LEFT bud in its case for ~3 s, then take it back out to hand the stream over."
+        }
+        return nil
+    }
+
+    /// The bud that hasn't delivered any samples yet during calibration, if any.
+    private var calibrationMissingSide: BootSide? {
+        let hasLeft = calibrationSamples.contains { $0.side == .left }
+        let hasRight = calibrationSamples.contains { $0.side == .right }
+        if hasLeft && !hasRight { return .right }
+        if hasRight && !hasLeft { return .left }
+        return nil
     }
 
     private var statusColor: Color {
@@ -93,9 +141,15 @@ struct RecordingView: View {
     }
 
     private var liveEdgeAngles: some View {
-        HStack(spacing: 24) {
-            bootAngleView(side: .left, label: "Left boot")
-            bootAngleView(side: .right, label: "Right boot")
+        VStack(spacing: 12) {
+            Boot3DView(motion: motion)
+                .frame(height: 240)
+                .background(.regularMaterial)
+                .clipShape(RoundedRectangle(cornerRadius: 16))
+            HStack(spacing: 24) {
+                bootAngleView(side: .left, label: "Left boot")
+                bootAngleView(side: .right, label: "Right boot")
+            }
         }
     }
 
@@ -127,11 +181,25 @@ struct RecordingView: View {
                 .font(.title2).bold()
             Text("Stand neutral on flat ground.")
                 .foregroundStyle(.secondary)
-            Text("\(calibrationCountdown)")
-                .font(.system(size: 64, weight: .bold, design: .rounded))
-            Text("Capturing baseline roll for both boots...")
+            if waitingForBud, let missing = calibrationMissingSide {
+                Text("\(missing == .left ? "LEFT" : "RIGHT") bud hasn't streamed yet — drop it in its case for ~3 s and take it back out to hand the stream over.")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .multilineTextAlignment(.center)
+                Button("Start anyway") {
+                    finishCalibration()
+                }
+                .buttonStyle(.bordered)
+            } else {
+                Text("\(calibrationCountdown)")
+                    .font(.system(size: 64, weight: .bold, design: .rounded))
+            }
+            Text("Capturing baseline pose for both boots…")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+            Text("AirPods stream one bud at a time — both sides fill in as the stream switches.")
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
         }
     }
 
@@ -167,6 +235,7 @@ struct RecordingView: View {
 
     private func startCalibration() {
         isCalibrating = true
+        waitingForBud = false
         calibrationSamples = []
         calibrationCountdown = 3
         motion.startIfNeeded()
@@ -176,15 +245,28 @@ struct RecordingView: View {
         }
         calibrationTimer?.invalidate()
         calibrationTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { timer in
-            calibrationCountdown -= 1
-            if calibrationCountdown <= 0 {
+            if calibrationCountdown > 0 {
+                calibrationCountdown -= 1
+                return
+            }
+            // Countdown done: only finish when BOTH buds have delivered samples.
+            if calibrationMissingSide == nil {
                 timer.invalidate()
                 calibrationTimer = nil
-                motion.calibrate(samples: calibrationSamples)
-                isCalibrating = false
-                calibrationSamples = []
-                recorder.start()
+                finishCalibration()
+            } else {
+                waitingForBud = true // keep collecting; UI shows the case-trick hint
             }
         }
+    }
+
+    private func finishCalibration() {
+        motion.calibrate(samples: calibrationSamples)
+        isCalibrating = false
+        waitingForBud = false
+        calibrationSamples = []
+        calibrationTimer?.invalidate()
+        calibrationTimer = nil
+        recorder.start()
     }
 }

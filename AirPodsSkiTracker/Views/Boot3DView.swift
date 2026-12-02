@@ -1,0 +1,216 @@
+import SwiftUI
+import SceneKit
+import simd
+
+/// Live 3D preview: one boot per AirPod, driven by the baseline-relative
+/// attitude quaternion. The boots lean/turn as the real boots on the snow do.
+struct Boot3DView: UIViewRepresentable {
+    let motion: MotionManager
+
+    func makeUIView(context: Context) -> SCNView {
+        let view = SCNView()
+        view.scene = context.coordinator.scene
+        view.backgroundColor = .clear
+        view.antialiasingMode = .multisampling4X
+        view.isUserInteractionEnabled = false
+        view.preferredFramesPerSecond = 30
+        context.coordinator.attach()
+        return view
+    }
+
+    func updateUIView(_ uiView: SCNView, context: Context) {}
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(motion: motion)
+    }
+
+    final class Coordinator {
+        let motion: MotionManager
+        let scene: SCNScene
+        let leftBoot: SkiBootNode
+        let rightBoot: SkiBootNode
+        private var displayLink: CADisplayLink?
+
+        init(motion: MotionManager) {
+            self.motion = motion
+            scene = SCNScene()
+            leftBoot = SkiBootNode(
+                color: UIColor(red: 0.29, green: 0.56, blue: 0.85, alpha: 1),
+                podOnSide: -1
+            )
+            rightBoot = SkiBootNode(
+                color: UIColor(red: 1.00, green: 0.54, blue: 0.16, alpha: 1),
+                podOnSide: 1
+            )
+            setupScene()
+        }
+
+        deinit {
+            displayLink?.invalidate()
+        }
+
+        func attach() {
+            guard displayLink == nil else { return }
+            let link = CADisplayLink(target: self, selector: #selector(tick))
+            link.preferredFramesPerSecond = 30
+            link.add(to: .main, forMode: .common)
+            displayLink = link
+        }
+
+        @objc private func tick() {
+            updatePose()
+        }
+
+        private func updatePose() {
+            let left = motion.samples.last(where: { $0.side == .left })
+            let right = motion.samples.last(where: { $0.side == .right })
+            leftBoot.apply(sample: left, baseline: motion.baselines[.left])
+            rightBoot.apply(sample: right, baseline: motion.baselines[.right])
+        }
+
+        private func setupScene() {
+            scene.background.contents = UIColor.clear
+
+            // Floor
+            let floorGeometry = SCNFloor()
+            floorGeometry.reflectivity = 0
+            let floorMaterial = SCNMaterial()
+            floorMaterial.diffuse.contents = UIColor(red: 0.05, green: 0.11, blue: 0.21, alpha: 1)
+            floorGeometry.materials = [floorMaterial]
+            let floorNode = SCNNode()
+            floorNode.geometry = floorGeometry
+            floorNode.position = SCNVector3(0, -0.78, 0)
+            scene.rootNode.addChildNode(floorNode)
+
+            // Boots (toes point forward, +Z)
+            let leftNode = SCNNode()
+            leftNode.addChildNode(leftBoot)
+            leftNode.position = SCNVector3(-1.05, 0, 0)
+            scene.rootNode.addChildNode(leftNode)
+
+            let rightNode = SCNNode()
+            rightNode.addChildNode(rightBoot)
+            rightNode.position = SCNVector3(1.05, 0, 0)
+            scene.rootNode.addChildNode(rightNode)
+
+            // Camera
+            let camera = SCNCamera()
+            camera.fieldOfView = 48
+            let cameraNode = SCNNode()
+            cameraNode.camera = camera
+            cameraNode.position = SCNVector3(0, 1.35, 5.2)
+            cameraNode.look(at: SCNVector3(0, -0.15, 0))
+            scene.rootNode.addChildNode(cameraNode)
+
+            // Lights
+            let ambient = SCNLight()
+            ambient.type = .ambient
+            ambient.intensity = 550
+            let ambientNode = SCNNode()
+            ambientNode.light = ambient
+            scene.rootNode.addChildNode(ambientNode)
+
+            let directional = SCNLight()
+            directional.type = .directional
+            directional.intensity = 900
+            let directionalNode = SCNNode()
+            directionalNode.light = directional
+            directionalNode.position = SCNVector3(3, 6, 4)
+            directionalNode.look(at: SCNVector3(0, -0.2, 0))
+            scene.rootNode.addChildNode(directionalNode)
+        }
+    }
+}
+
+/// A stylized ski boot + ski built from SceneKit primitives.
+/// The pivot sits at the ankle so rotations read like boot lean/turn.
+final class SkiBootNode: SCNNode {
+    private let pivot = SCNNode()
+    private var current = simd_quatd(ix: 0, iy: 0, iz: 0, r: 1)
+
+    init(color: UIColor, podOnSide: Float) {
+        super.init()
+        build(color: color, podOnSide: podOnSide)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    private func build(color: UIColor, podOnSide: Float) {
+        addChildNode(pivot)
+
+        let dark = UIColor(red: 0.10, green: 0.13, blue: 0.20, alpha: 1)
+
+        // Ski under the boot — tilts with it so edge angle is visible.
+        let ski = node(geometry: box(w: 0.16, h: 0.05, l: 2.4, r: 0.02, color: dark))
+        ski.position = SCNVector3(0, -0.70, 0)
+        pivot.addChildNode(ski)
+
+        // Boot shell
+        let shell = node(geometry: box(w: 0.34, h: 0.50, l: 0.85, r: 0.10, color: color))
+        shell.position = SCNVector3(0, -0.35, 0.05)
+        pivot.addChildNode(shell)
+
+        // Cuff around the shin (axis pointing forward)
+        let cuff = node(geometry: cylinder(radius: 0.20, height: 0.32, color: color))
+        cuff.eulerAngles = SCNVector3(Float.pi / 2, 0, 0)
+        cuff.position = SCNVector3(0, 0.00, -0.16)
+        pivot.addChildNode(cuff)
+
+        // Tongue
+        let tongue = node(geometry: box(w: 0.24, h: 0.42, l: 0.09, r: 0.04, color: color))
+        tongue.position = SCNVector3(0, -0.10, 0.26)
+        tongue.eulerAngles = SCNVector3(-0.35, 0, 0)
+        pivot.addChildNode(tongue)
+
+        // AirPod marker strapped to the cuff.
+        let pod = node(geometry: sphere(r: 0.085, color: .white))
+        pod.position = SCNVector3(podOnSide * 0.19, 0.06, -0.10)
+        pivot.addChildNode(pod)
+    }
+
+    /// Smoothly drives the boot toward the sample's baseline-relative attitude.
+    func apply(sample: BootSample?, baseline: BootBaseline?) {
+        var target = simd_quatd(ix: 0, iy: 0, iz: 0, r: 1)
+        if let s = sample, let b = baseline {
+            target = SkiMetrics.relativeAttitude(current: s.quat, baseline: b.quat)
+        }
+        current = SkiMetrics.slerp(current, target, t: 0.3)
+        let v = current.vector
+        pivot.simdOrientation = simd_quatf(
+            ix: Float(v.x), iy: Float(v.y), iz: Float(v.z), r: Float(v.w)
+        )
+    }
+
+    // MARK: Geometry helpers
+
+    private func material(_ color: UIColor) -> SCNMaterial {
+        let m = SCNMaterial()
+        m.diffuse.contents = color
+        m.roughness.contents = 0.6
+        return m
+    }
+
+    private func box(w: CGFloat, h: CGFloat, l: CGFloat, r: CGFloat, color: UIColor) -> SCNGeometry {
+        let g = SCNBox(width: w, height: h, length: l, chamferRadius: r)
+        g.materials = [material(color)]
+        return g
+    }
+
+    private func cylinder(radius: CGFloat, height: CGFloat, color: UIColor) -> SCNGeometry {
+        let g = SCNCylinder(radius: radius, height: height)
+        g.materials = [material(color)]
+        return g
+    }
+
+    private func sphere(r: CGFloat, color: UIColor) -> SCNGeometry {
+        let g = SCNSphere(radius: r)
+        g.materials = [material(color)]
+        return g
+    }
+
+    private func node(geometry: SCNGeometry) -> SCNNode {
+        SCNNode(geometry: geometry)
+    }
+}

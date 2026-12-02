@@ -1,6 +1,7 @@
 import Foundation
 import CoreMotion
 import Observation
+import simd
 
 /// A single motion sample from one boot (one AirPod).
 struct BootSample {
@@ -12,6 +13,16 @@ struct BootSample {
     let userAccelMagnitude: Double
     let rotationRateMagnitude: Double
     let sensorLocationRaw: Int
+    /// Full attitude quaternion (x, y, z, w) — drives the 3D boot preview.
+    let quat: simd_quatd
+}
+
+/// Neutral pose captured during calibration for one boot.
+struct BootBaseline {
+    var roll: Double
+    var pitch: Double
+    var yaw: Double
+    var quat: simd_quatd
 }
 
 enum BootSide: String, CaseIterable { case left, right, unknown }
@@ -34,6 +45,14 @@ final class MotionManager: NSObject {
     /// live "receiving data" state instead of a one-shot connect flag.
     private(set) var lastSampleDate: Date?
 
+    /// Last-seen date per bud, so the UI can show which bud is actually streaming.
+    /// AirPods stream motion from ONE bud at a time; the other goes silent until
+    /// it takes over the stream.
+    private(set) var lastSampleDateBySide: [BootSide: Date] = [:]
+
+    /// The bud that delivered the most recent sample.
+    private(set) var activeSide: BootSide?
+
     /// True when a sample arrived within the last 2.5 s.
     var isReceiving: Bool {
         guard let last = lastSampleDate else { return false }
@@ -44,6 +63,9 @@ final class MotionManager: NSObject {
 
     /// Baseline roll (radians) captured during calibration, per side.
     var baselineRoll: [BootSide: Double] = [:]
+
+    /// Full baseline pose per side (roll/pitch/yaw + quaternion) for the 3D preview.
+    var baselines: [BootSide: BootBaseline] = [:]
 
     var samples: [BootSample] = []
     private let maxSamples = 60 * 60 // ~1 hour at ~1 Hz min; actual ~12 Hz
@@ -92,7 +114,8 @@ final class MotionManager: NSObject {
                 yaw: att.yaw,
                 userAccelMagnitude: sqrt(ua.x*ua.x + ua.y*ua.y + ua.z*ua.z),
                 rotationRateMagnitude: sqrt(rr.x*rr.x + rr.y*rr.y + rr.z*rr.z),
-                sensorLocationRaw: m.sensorLocation.rawValue
+                sensorLocationRaw: m.sensorLocation.rawValue,
+                quat: simd_quatd(ix: att.quaternion.x, iy: att.quaternion.y, iz: att.quaternion.z, r: att.quaternion.w)
             )
             DispatchQueue.main.async {
                 self.samples.append(sample)
@@ -100,6 +123,10 @@ final class MotionManager: NSObject {
                     self.samples.removeFirst(self.samples.count - self.maxSamples)
                 }
                 self.lastSampleDate = Date()
+                if sample.side != .unknown {
+                    self.lastSampleDateBySide[sample.side] = Date()
+                    self.activeSide = sample.side
+                }
                 if !self.isConnected { self.isConnected = true }
                 self.onSample?(sample)
                 self.onRawMotion?(m)
@@ -116,7 +143,14 @@ final class MotionManager: NSObject {
         DispatchQueue.main.async {
             self.isConnected = false
             self.lastSampleDate = nil
+            self.activeSide = nil
         }
+    }
+
+    /// True when the given bud delivered a sample within the last `window` seconds.
+    func isBudLive(_ side: BootSide, window: TimeInterval = 3.0) -> Bool {
+        guard let last = lastSampleDateBySide[side] else { return false }
+        return Date().timeIntervalSince(last) < window
     }
 
     /// Starts updates if not already running; safe to call on view appear so
@@ -132,15 +166,28 @@ final class MotionManager: NSObject {
     }
 
     func calibrate(samples window: [BootSample]) {
-        var sums: [BootSide: (sum: Double, n: Int)] = [:]
+        var sums: [BootSide: (sumRoll: Double, sumPitch: Double, sumYaw: Double, n: Int)] = [:]
+        var quats: [BootSide: [simd_quatd]] = [:]
         for s in window where s.side != .unknown {
-            var e = sums[s.side] ?? (0, 0)
-            e.sum += s.roll
+            var e = sums[s.side] ?? (0, 0, 0, 0)
+            e.sumRoll += s.roll
+            e.sumPitch += s.pitch
+            e.sumYaw += s.yaw
             e.n += 1
             sums[s.side] = e
+            quats[s.side, default: []].append(s.quat)
         }
         for (side, e) in sums where e.n > 0 {
-            baselineRoll[side] = e.sum / Double(e.n)
+            let roll = e.sumRoll / Double(e.n)
+            let pitch = e.sumPitch / Double(e.n)
+            let yaw = e.sumYaw / Double(e.n)
+            baselineRoll[side] = roll
+            baselines[side] = BootBaseline(
+                roll: roll,
+                pitch: pitch,
+                yaw: yaw,
+                quat: SkiMetrics.averageQuaternion(quats[side] ?? []) ?? simd_quatd(ix: 0, iy: 0, iz: 0, r: 1)
+            )
         }
     }
 
