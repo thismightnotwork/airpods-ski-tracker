@@ -282,9 +282,9 @@ final class ReplayCoordinator: NSObject {
         guard let hit = ReplayMath.interpolate(points: points, positions: positions, at: t) else { return }
         let pos = hit.position
         skier.isHidden = false
-        // SkiBootNode's pivot is at the ankle with the ski ~0.66 m below, so
-        // lift the rig so the ski base rides on the slope surface.
-        skier.position = SCNVector3(x: Float(pos.x), y: Float(pos.y + 0.66), z: Float(pos.z))
+        // SkiBootNode's pivot is at the ankle with the sole ~0.65 m below, so
+        // lift the rig so the boot soles ride on the slope surface.
+        skier.position = SCNVector3(x: Float(pos.x), y: Float(pos.y + 0.65), z: Float(pos.z))
         skier.simdOrientation = simd_quatf(angle: Float(hit.heading), axis: simd_float3(0, 1, 0))
 
         if let l = ReplayMath.nearestIn(leftLog, at: t) {

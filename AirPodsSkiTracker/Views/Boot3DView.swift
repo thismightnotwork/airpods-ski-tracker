@@ -95,36 +95,38 @@ struct Boot3DView: UIViewRepresentable {
             scene.background.contents = UIColor.clear
 
             // Floor: a flat plane is much cheaper than SCNFloor + reflections.
+            // Boot soles sit at y = -0.648, so the floor sits just under them.
             let floorGeometry = SCNPlane(width: 14, height: 14)
             let floorMaterial = SCNMaterial()
             floorMaterial.diffuse.contents = UIColor(red: 0.05, green: 0.11, blue: 0.21, alpha: 1)
             floorGeometry.materials = [floorMaterial]
             let floorNode = SCNNode(geometry: floorGeometry)
             floorNode.eulerAngles = SCNVector3(-Float.pi / 2, 0, 0)
-            floorNode.position = SCNVector3(0, -0.72, 0)
+            floorNode.position = SCNVector3(0, -0.65, 0)
             scene.rootNode.addChildNode(floorNode)
 
             // Boots (toes point forward, +Z)
             let leftNode = SCNNode()
             leftNode.addChildNode(leftBoot)
-            leftNode.position = SCNVector3(-1.05, 0, 0)
+            leftNode.position = SCNVector3(-0.55, 0, 0)
             scene.rootNode.addChildNode(leftNode)
 
             let rightNode = SCNNode()
             rightNode.addChildNode(rightBoot)
-            rightNode.position = SCNVector3(1.05, 0, 0)
+            rightNode.position = SCNVector3(0.55, 0, 0)
             scene.rootNode.addChildNode(rightNode)
 
-            // Camera
+            // Camera BEHIND the skier (heels side): toes point +Z, so the
+            // camera sits at negative Z looking forward over the boots.
             let camera = SCNCamera()
             camera.fieldOfView = 48
             let cameraNode = SCNNode()
             cameraNode.camera = camera
-            cameraNode.position = SCNVector3(0, 1.35, 5.2)
+            cameraNode.position = SCNVector3(0, 1.35, -5.2)
             cameraNode.look(at: SCNVector3(0, -0.15, 0))
             scene.rootNode.addChildNode(cameraNode)
 
-            // Lights
+            // Lights (key light from behind the camera so the visible side is lit)
             let ambient = SCNLight()
             ambient.type = .ambient
             ambient.intensity = 550
@@ -137,7 +139,7 @@ struct Boot3DView: UIViewRepresentable {
             directional.intensity = 900
             let directionalNode = SCNNode()
             directionalNode.light = directional
-            directionalNode.position = SCNVector3(3, 6, 4)
+            directionalNode.position = SCNVector3(-3, 6, -4)
             directionalNode.look(at: SCNVector3(0, -0.2, 0))
             scene.rootNode.addChildNode(directionalNode)
         }
@@ -157,8 +159,8 @@ private final class DisplayLinkProxy: NSObject {
     }
 }
 
-/// A detailed ski boot + ski generated from procedural meshes
-/// (sidecut, camber, rocker, metal edges, bindings, buckles).
+/// A detailed ski boot generated from procedural meshes
+/// (shell, cuff, tongue, buckles, power strap, AirPod marker).
 /// The anklePivot node sits at the ankle so rotations read like boot lean/turn.
 final class SkiBootNode: SCNNode {
     private let anklePivot = SCNNode()
@@ -178,29 +180,10 @@ final class SkiBootNode: SCNNode {
 
         let shellColor = color
         let dark = UIColor(red: 0.10, green: 0.13, blue: 0.20, alpha: 1)
-        let black = UIColor(white: 0.06, alpha: 1)
         let metal = UIColor(red: 0.82, green: 0.84, blue: 0.88, alpha: 1)
         let white = UIColor(white: 0.96, alpha: 1)
 
-        // MARK: Ski — sidecut + camber + rocker + metal edges
-        let ski = meshNode(SkiMesh.ski(), materials: [
-            Self.material(shellColor, rough: 0.35),   // top sheet
-            Self.material(metal, rough: 0.25),        // metal edges
-            Self.material(black, rough: 0.9),         // base
-        ])
-        ski.position = SCNVector3(0, -0.66, 0.06)
-        anklePivot.addChildNode(ski)
-
-        // Bindings
-        let toePiece = node(geometry: box(w: 0.20, h: 0.06, l: 0.20, r: 0.02, color: dark))
-        toePiece.position = SCNVector3(0, -0.60, 0.18)
-        anklePivot.addChildNode(toePiece)
-
-        let heelPiece = node(geometry: box(w: 0.19, h: 0.055, l: 0.16, r: 0.02, color: dark))
-        heelPiece.position = SCNVector3(0, -0.605, -0.26)
-        anklePivot.addChildNode(heelPiece)
-
-        // MARK: Boot shell (lofted mesh)
+        // Boot shell (lofted mesh) — sole at y = -0.648, ankle pivot at y = 0.
         let shell = meshNode(BootMesh.shell(), materials: [
             Self.material(shellColor, rough: 0.45)
         ])

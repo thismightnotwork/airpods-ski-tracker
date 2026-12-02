@@ -3,71 +3,108 @@ import CoreLocation
 import CoreMotion
 import Observation
 
-/// Detects turns from a stream of BootSamples + GPS speed.
-/// A turn is segmented on roll zero-crossings while moving.
+/// State-machine turn detector.
+/// Enters a turn when the baseline-relative edge angle exceeds `onThreshold`
+/// while moving; closes the turn after `offSamples` consecutive near-neutral
+/// samples. Turn side comes from the roll SIGN (positive roll = right turn) —
+/// not blind alternation — and jitter "turns" (too short / too shallow) are
+/// discarded. Per-boot peaks come from whichever bud streamed during the turn.
 final class TurnDetector {
-    private var currentTurnStart: Date?
-    private var currentSide: String = "L"
-    private var currentMaxLeft: Double = 0
-    private var currentMaxRight: Double = 0
-    private var currentPeakAccel: Double = 0
-    private var currentRollSeries: [Double] = []
-    private var turnIndex: Int = 0
+    private enum Phase { case idle, turning }
+
+    private var phase: Phase = .idle
+    private var turnStart: Date?
+    private var turnSign: Double = 1        // +1 right, -1 left
+    private var maxLeft: Double = 0         // per-boot peak |edge| in this turn
+    private var maxRight: Double = 0
+    private var peakSigned: Double = 0      // signed peak in the turn direction
+    private var peakAccel: Double = 0
+    private var series: [Double] = []       // signed angle trace
+    private var belowCount = 0
+    private var turnIndex = 0
+
+    private let onThreshold = 10.0          // deg: |angle| needed to enter
+    private let offThreshold = 4.0          // deg: |angle| counts as neutral
+    private let offSamples = 3              // consecutive neutral samples to close
+    private let minPeak = 8.0               // discard jitter
+    private let minDuration: TimeInterval = 0.25
+
     private let motion: MotionManager
 
     init(motion: MotionManager) { self.motion = motion }
 
-    /// Feed a sample. Returns a completed Turn when a turn boundary is crossed.
+    /// Feed a sample. Returns a completed Turn when a turn closes.
     func feed(sample: BootSample, speedMps: Double) -> Turn? {
-        // Baseline-corrected absolute edge angle (degrees) for extrema tracking.
-        let edgeDeg = abs(motion.edgeAngleDegrees(sample))
+        let angle = motion.edgeAngleDegrees(sample) // signed, degrees
 
-        if sample.side == .left { currentMaxLeft = max(currentMaxLeft, edgeDeg) }
-        if sample.side == .right { currentMaxRight = max(currentMaxRight, edgeDeg) }
-        currentPeakAccel = max(currentPeakAccel, sample.userAccelMagnitude)
-        currentRollSeries.append(edgeDeg)
-
-        // Boundary: roll near zero while moving (speed > 2 m/s) after enough samples.
-        let isBoundary = speedMps > 2.0 && edgeDeg < 3.0 && currentRollSeries.count > 10
-        guard isBoundary else { return nil }
-
-        // Finalize current turn
-        guard let start = currentTurnStart else {
-            currentTurnStart = Date()
-            currentRollSeries = []
-            currentMaxLeft = 0
-            currentMaxRight = 0
-            currentPeakAccel = 0
+        switch phase {
+        case .idle:
+            guard speedMps > 2.0, abs(angle) > onThreshold else { return nil }
+            phase = .turning
+            turnSign = angle >= 0 ? 1 : -1
+            turnStart = Date()
+            peakSigned = angle
+            series = [angle]
+            belowCount = 0
+            maxLeft = 0
+            maxRight = 0
+            peakAccel = 0
+            if sample.side == .left { maxLeft = abs(angle) }
+            else if sample.side == .right { maxRight = abs(angle) }
+            peakAccel = sample.userAccelMagnitude
             return nil
-        }
-        let turn = Turn(index: turnIndex, startedAt: start, side: currentSide)
-        turn.durationSec = Date().timeIntervalSince(start)
-        turn.maxEdgeAngleLeftDeg = currentMaxLeft
-        turn.maxEdgeAngleRightDeg = currentMaxRight
-        turn.peakGForce = currentPeakAccel / 9.81
-        turn.earlyEdgingScore = SkiMetrics.earlyEdgingScore(currentRollSeries)
 
-        // Reset
-        turnIndex += 1
-        currentTurnStart = Date()
-        currentSide = (currentSide == "L") ? "R" : "L"
-        currentMaxLeft = 0
-        currentMaxRight = 0
-        currentPeakAccel = 0
-        currentRollSeries = []
-        return turn
+        case .turning:
+            series.append(angle)
+            if angle * turnSign > 0 { peakSigned = max(peakSigned, angle) }
+            if sample.side == .left { maxLeft = max(maxLeft, abs(angle)) }
+            else if sample.side == .right { maxRight = max(maxRight, abs(angle)) }
+            peakAccel = max(peakAccel, sample.userAccelMagnitude)
+            belowCount = abs(angle) < offThreshold ? belowCount + 1 : 0
+            guard belowCount >= offSamples else { return nil }
+
+            // Capture before resetting.
+            let start = turnStart ?? Date()
+            let duration = Date().timeIntervalSince(start)
+            let peak = abs(peakSigned)
+            let peakL = maxLeft
+            let peakR = maxRight
+            let peakG = peakAccel
+            let edgeSeries = series
+
+            phase = .idle
+            turnStart = nil
+            series = []
+            maxLeft = 0
+            maxRight = 0
+            peakAccel = 0
+            belowCount = 0
+
+            guard duration >= minDuration, peak >= minPeak else { return nil }
+
+            let turn = Turn(index: turnIndex, startedAt: start, side: turnSign > 0 ? "R" : "L")
+            turn.durationSec = duration
+            turn.maxEdgeAngleLeftDeg = peakL
+            turn.maxEdgeAngleRightDeg = peakR
+            turn.peakGForce = peakG / 9.81
+            turn.earlyEdgingScore = SkiMetrics.earlyEdgingScore(edgeSeries.map { abs($0) })
+            turnIndex += 1
+            return turn
+        }
     }
 
     func reset() {
-        currentTurnStart = nil
-        currentSide = "L"
-        currentMaxLeft = 0
-        currentMaxRight = 0
-        currentPeakAccel = 0
-        currentRollSeries = []
+        phase = .idle
+        turnStart = nil
+        turnSign = 1
+        maxLeft = 0
+        maxRight = 0
+        peakSigned = 0
+        peakAccel = 0
+        series = []
+        belowCount = 0
         turnIndex = 0
     }
-
 }
 
 /// Records a ski run: motion + GPS + turn segmentation.

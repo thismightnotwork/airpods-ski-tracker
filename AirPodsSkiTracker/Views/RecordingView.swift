@@ -10,30 +10,39 @@ struct RecordingView: View {
     @State private var waitingForBud = false
     @State private var calibrationCountdown = 3
     @State private var calibrationTimer: Timer?
+    /// Bumped by the calibration timer so live calibration angles keep
+    /// refreshing (1 Hz) even while waiting for the second bud to stream.
+    @State private var calibrationTick = 0
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 24) {
-                connectionStatus
+            VStack(spacing: 0) {
+                // Scrollable content — never pushes the controls off-screen.
+                ScrollView {
+                    VStack(spacing: 16) {
+                        connectionStatus
 
-                if let hint = swapHint {
-                    Text(hint)
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                        .multilineTextAlignment(.center)
+                        if let hint = swapHint {
+                            Text(hint)
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                                .multilineTextAlignment(.center)
+                        }
+
+                        if isCalibrating {
+                            calibrationView
+                        } else {
+                            statsView
+                        }
+                    }
+                    .padding()
                 }
 
-                if isCalibrating {
-                    calibrationView
-                } else {
-                    statsView
-                }
-
-                Spacer()
-
+                // Pinned controls: Stop is ALWAYS visible and tappable.
                 controlButtons
+                    .padding(.horizontal)
+                    .padding(.bottom, 8)
             }
-            .padding()
             .navigationTitle("EdgePods")
             .task {
                 // Start the motion session on appear so connection callbacks
@@ -206,13 +215,48 @@ struct RecordingView: View {
                 Text("\(calibrationCountdown)")
                     .font(.system(size: 64, weight: .bold, design: .rounded))
             }
-            Text("Capturing baseline pose for both boots…")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+
+            // Live angles, self-adjusting: each tile shows the current roll
+            // relative to the running neutral average, so both tiles should
+            // settle near 0° before you start.
+            HStack(spacing: 16) {
+                calibrationAngleTile(.left, label: "Left boot")
+                calibrationAngleTile(.right, label: "Right boot")
+            }
+            .id(calibrationTick)
+
+            Text("Angles should settle near 0° before you start.")
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
             Text("AirPods stream one bud at a time — both sides fill in as the stream switches.")
                 .font(.caption2)
                 .foregroundStyle(.tertiary)
         }
+    }
+
+    private func calibrationAngleTile(_ side: BootSide, label: String) -> some View {
+        let angle = liveCalibrationAngle(side)
+        return VStack {
+            Text(label)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text(angle.map { String(format: "%.0f°", $0) } ?? "—")
+                .font(.system(size: 32, weight: .bold, design: .rounded))
+                .foregroundStyle((angle.map { abs($0) } ?? 0) > 5 ? AnyShapeStyle(.orange) : AnyShapeStyle(.green))
+        }
+        .frame(maxWidth: .infinity)
+        .padding()
+        .background(Color(.secondarySystemBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+
+    /// Current roll relative to the running neutral mean for this side —
+    /// the same computation `motion.calibrate` will lock in as the baseline.
+    private func liveCalibrationAngle(_ side: BootSide) -> Double? {
+        let sideSamples = calibrationSamples.filter { $0.side == side }
+        guard let last = sideSamples.last, !sideSamples.isEmpty else { return nil }
+        let mean = sideSamples.reduce(0.0) { $0 + $1.roll } / Double(sideSamples.count)
+        return (last.roll - mean) * 180.0 / .pi
     }
 
     private var controlButtons: some View {
@@ -254,11 +298,15 @@ struct RecordingView: View {
         // Collect samples during countdown (recorder re-assigns onSample in start()).
         motion.onSample = { sample in
             calibrationSamples.append(sample)
+            if calibrationSamples.count > 600 {
+                calibrationSamples.removeFirst(calibrationSamples.count - 300)
+            }
         }
         calibrationTimer?.invalidate()
         calibrationTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { timer in
             if calibrationCountdown > 0 {
                 calibrationCountdown -= 1
+                calibrationTick += 1
                 return
             }
             // Countdown done: only finish when BOTH buds have delivered samples.
@@ -268,6 +316,7 @@ struct RecordingView: View {
                 finishCalibration()
             } else {
                 waitingForBud = true // keep collecting; UI shows the case-trick hint
+                calibrationTick += 1  // keep the live calibration angles refreshing
             }
         }
     }
