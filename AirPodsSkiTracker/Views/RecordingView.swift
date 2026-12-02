@@ -5,10 +5,10 @@ struct RecordingView: View {
     @Environment(\.modelContext) private var modelContext
     @State private var recorder = RunRecorder()
     @State private var motion = MotionManager.shared
-    @State private var showCalibration = false
     @State private var calibrationSamples: [BootSample] = []
     @State private var isCalibrating = false
     @State private var calibrationCountdown = 3
+    @State private var calibrationTimer: Timer?
 
     var body: some View {
         NavigationStack {
@@ -26,16 +26,28 @@ struct RecordingView: View {
                 controlButtons
             }
             .padding()
-            .navigationTitle("Record Run")
+            .navigationTitle("EdgePods")
+            .task {
+                // Start the motion session on appear so connection callbacks
+                // flow and the status reflects the AirPods immediately.
+                motion.startIfNeeded()
+            }
+            .onDisappear {
+                if !recorder.isRecording {
+                    motion.stop()
+                }
+                calibrationTimer?.invalidate()
+                calibrationTimer = nil
+            }
         }
     }
 
     private var connectionStatus: some View {
-        HStack {
+        HStack(spacing: 8) {
             Circle()
-                .fill(motion.isConnected ? Color.green : Color.red)
+                .fill(statusColor)
                 .frame(width: 10, height: 10)
-            Text(motion.isConnected ? "AirPods connected" : "AirPods not connected")
+            Text(statusText)
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Spacer()
@@ -43,6 +55,19 @@ struct RecordingView: View {
                 .font(.caption)
                 .foregroundStyle(motion.isAvailable ? .green : .red)
         }
+    }
+
+    private var statusColor: Color {
+        if motion.isReceiving { return .green }
+        if motion.isAvailable { return .yellow }
+        return .red
+    }
+
+    private var statusText: String {
+        if motion.isReceiving { return "Receiving motion data" }
+        if motion.isConnected { return "AirPods connected" }
+        if motion.isAvailable { return "Waiting for AirPods motion…" }
+        return "AirPods not connected"
     }
 
     private var statsView: some View {
@@ -123,6 +148,8 @@ struct RecordingView: View {
                 .controlSize(.large)
             } else {
                 Button(role: .destructive) {
+                    calibrationTimer?.invalidate()
+                    calibrationTimer = nil
                     if let finished = recorder.stop() {
                         modelContext.insert(finished)
                         try? modelContext.save()
@@ -142,17 +169,20 @@ struct RecordingView: View {
         isCalibrating = true
         calibrationSamples = []
         calibrationCountdown = 3
-        motion.start()
-        // Collect samples during countdown
+        motion.startIfNeeded()
+        // Collect samples during countdown (recorder re-assigns onSample in start()).
         motion.onSample = { sample in
             calibrationSamples.append(sample)
         }
-        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { timer in
+        calibrationTimer?.invalidate()
+        calibrationTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { timer in
             calibrationCountdown -= 1
             if calibrationCountdown <= 0 {
                 timer.invalidate()
+                calibrationTimer = nil
                 motion.calibrate(samples: calibrationSamples)
                 isCalibrating = false
+                calibrationSamples = []
                 recorder.start()
             }
         }

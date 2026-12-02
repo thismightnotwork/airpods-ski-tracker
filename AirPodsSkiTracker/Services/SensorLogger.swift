@@ -1,8 +1,10 @@
 import Foundation
 import CoreMotion
+import Observation
 
 /// Phase 0 sensor validation spike: logs raw `CMDeviceMotion` samples to CSV
 /// so they can be plotted / inspected before trusting the derived pipeline.
+@Observable
 final class SensorLogger {
     static let shared = SensorLogger()
 
@@ -10,6 +12,7 @@ final class SensorLogger {
     private(set) var fileURL: URL?
     private(set) var sampleCount: Int = 0
     private let queue = DispatchQueue(label: "airpods.sensorlogger")
+    private var writtenCount = 0
 
     var isLogging: Bool = false
 
@@ -27,6 +30,7 @@ final class SensorLogger {
                 fileHandle?.write(header.data(using: .utf8)!)
                 fileURL = url
                 sampleCount = 0
+                writtenCount = 0
                 isLogging = true
                 return url
             } catch {
@@ -51,7 +55,9 @@ final class SensorLogger {
                               rr.x, rr.y, rr.z,
                               g.x, g.y, g.z)
             fh.write(line.data(using: .utf8)!)
-            self.sampleCount += 1
+            self.writtenCount += 1
+            let count = self.writtenCount
+            DispatchQueue.main.async { self.sampleCount = count }
         }
     }
 

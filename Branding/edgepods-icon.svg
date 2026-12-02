@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0.3" y2="1">
+      <stop offset="0" stop-color="#0F3567"/>
+      <stop offset="0.55" stop-color="#1E5A9E"/>
+      <stop offset="1" stop-color="#8CC0EC"/>
+    </linearGradient>
+    <clipPath id="full">
+      <rect x="0" y="0" width="1024" height="1024"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#full)">
+    <rect width="1024" height="1024" fill="url(#bg)"/>
+
+    <!-- faint mountain silhouettes -->
+    <path d="M0 660 L250 460 L460 630 L670 430 L1024 700 L1024 1024 L0 1024 Z"
+          fill="#0D2C55" opacity="0.45"/>
+    <path d="M0 820 L330 620 L610 790 L890 570 L1024 670 L1024 1024 L0 1024 Z"
+          fill="#091F3E" opacity="0.6"/>
+
+    <!-- carve tracks: bold main track leaving the bud's stem, faint echo -->
+    <path d="M430 420 C 600 470, 710 590, 790 780"
+          fill="none" stroke="#FFFFFF" stroke-width="50"
+          stroke-linecap="round" opacity="0.95"/>
+    <path d="M505 380 C 650 440, 745 570, 815 740"
+          fill="none" stroke="#FFFFFF" stroke-width="44"
+          stroke-linecap="round" opacity="0.4"/>
+
+    <!-- orange marker where the carve ends -->
+    <circle cx="838" cy="800" r="24" fill="#FF8A2A"/>
+
+    <!-- AirPod bud, stem pointing down toward the track -->
+    <g transform="translate(300 255)">
+      <ellipse cx="0" cy="0" rx="82" ry="74" fill="#FFFFFF"/>
+      <ellipse cx="-18" cy="-14" rx="30" ry="24" fill="#C9DDF2"/>
+      <path d="M 30 48
+               C 48 90, 62 150, 68 210
+               C 72 248, 40 260, 26 226
+               C 10 186, 4 120, 6 70 Z"
+            fill="#FFFFFF"/>
+    </g>
+  </g>
+</svg>

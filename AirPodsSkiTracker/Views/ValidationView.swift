@@ -5,9 +5,7 @@ struct ValidationView: View {
     @State private var motion = MotionManager.shared
     @State private var logger = SensorLogger.shared
     @State private var isLogging = false
-    @State private var sampleCount = 0
     @State private var recent: [BootSample] = []
-    @State private var showShare = false
     @State private var exportURL: URL?
 
     var body: some View {
@@ -18,7 +16,7 @@ struct ValidationView: View {
                 VStack(spacing: 8) {
                     Text(isLogging ? "Logging raw motion…" : "Ready to log")
                         .font(.title2).bold()
-                    Text("\(sampleCount) samples captured")
+                    Text("\(logger.sampleCount) samples captured")
                         .foregroundStyle(.secondary)
                     if let url = logger.fileURL {
                         Text(url.lastPathComponent)
@@ -57,16 +55,43 @@ struct ValidationView: View {
             }
             .padding()
             .navigationTitle("Sensor Validation")
+            .task {
+                motion.startIfNeeded()
+            }
+            .onDisappear {
+                if !isLogging {
+                    motion.stop()
+                }
+            }
         }
     }
 
     private var connectionStatus: some View {
-        HStack {
-            Circle().fill(motion.isConnected ? Color.green : Color.red).frame(width: 10, height: 10)
-            Text(motion.isConnected ? "AirPods connected" : "AirPods not connected").font(.caption).foregroundStyle(.secondary)
+        HStack(spacing: 8) {
+            Circle()
+                .fill(statusColor)
+                .frame(width: 10, height: 10)
+            Text(statusText)
+                .font(.caption)
+                .foregroundStyle(.secondary)
             Spacer()
-            Text(motion.isAvailable ? "Motion OK" : "Motion unavailable").font(.caption).foregroundStyle(motion.isAvailable ? .green : .red)
+            Text(motion.isAvailable ? "Motion OK" : "Motion unavailable")
+                .font(.caption)
+                .foregroundStyle(motion.isAvailable ? .green : .red)
         }
+    }
+
+    private var statusColor: Color {
+        if motion.isReceiving { return .green }
+        if motion.isAvailable { return .yellow }
+        return .red
+    }
+
+    private var statusText: String {
+        if motion.isReceiving { return "Receiving motion data" }
+        if motion.isConnected { return "AirPods connected" }
+        if motion.isAvailable { return "Waiting for AirPods motion…" }
+        return "AirPods not connected"
     }
 
     private func startLogging() {
@@ -79,7 +104,6 @@ struct ValidationView: View {
         motion.onSample = { s in
             recent.append(s)
             if recent.count > 500 { recent.removeFirst(recent.count - 500) }
-            sampleCount = logger.sampleCount
         }
         motion.start()
         isLogging = true
@@ -91,6 +115,5 @@ struct ValidationView: View {
         motion.onRawMotion = nil
         motion.onSample = nil
         exportURL = logger.stop()
-        sampleCount = logger.sampleCount
     }
 }

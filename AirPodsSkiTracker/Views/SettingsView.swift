@@ -19,7 +19,7 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
                 Section("About") {
-                    Text("AirPods Ski Tracker v1.0 — record & review. Edge angles are estimates relative to gravity; slope correction uses GPS + barometric altitude.")
+                    Text("EdgePods v1.0 — record & review. Edge angles are estimates relative to gravity; slope correction uses GPS + barometric altitude.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

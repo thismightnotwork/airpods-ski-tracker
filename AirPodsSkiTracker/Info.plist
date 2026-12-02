@@ -5,7 +5,7 @@
     <key>CFBundleDevelopmentRegion</key>
     <string>$(DEVELOPMENT_LANGUAGE)</string>
     <key>CFBundleDisplayName</key>
-    <string>AirPods Ski Tracker</string>
+    <string>EdgePods</string>
     <key>CFBundleExecutable</key>
     <string>$(EXECUTABLE_NAME)</string>
     <key>CFBundleIdentifier</key>
@@ -23,7 +23,7 @@
     <key>LSRequiresIPhoneOS</key>
     <true/>
     <key>NSMotionUsageDescription</key>
-    <string>AirPods Ski Tracker reads motion from your AirPods (mounted on your ski boots) to measure edge angle, turn shape, and g-force.</string>
+    <string>EdgePods reads motion from your AirPods (mounted on your ski boots) to measure edge angle, turn shape, and g-force.</string>
     <key>NSLocationWhenInUseUsageDescription</key>
     <string>Location is used to track your run, estimate slope, and segment turns.</string>
     <key>NSLocationAlwaysAndWhenInUseUsageDescription</key>

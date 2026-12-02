@@ -25,7 +25,21 @@ final class MotionManager: NSObject {
     private var isRunning = false
 
     var isAvailable: Bool { manager.isDeviceMotionAvailable }
-    var isConnected: Bool = false
+
+    /// True once the headphone-motion session is live AND samples (or a connect
+    /// callback) confirm the AirPods are actually streaming.
+    private(set) var isConnected: Bool = false
+
+    /// Date of the most recent sample received (main thread). Used to show a
+    /// live "receiving data" state instead of a one-shot connect flag.
+    private(set) var lastSampleDate: Date?
+
+    /// True when a sample arrived within the last 2.5 s.
+    var isReceiving: Bool {
+        guard let last = lastSampleDate else { return false }
+        return Date().timeIntervalSince(last) < 2.5
+    }
+
     var lastError: String?
 
     /// Baseline roll (radians) captured during calibration, per side.
@@ -85,22 +99,36 @@ final class MotionManager: NSObject {
                 if self.samples.count > self.maxSamples {
                     self.samples.removeFirst(self.samples.count - self.maxSamples)
                 }
+                self.lastSampleDate = Date()
+                if !self.isConnected { self.isConnected = true }
                 self.onSample?(sample)
                 self.onRawMotion?(m)
             }
         }
-        DispatchQueue.main.async { self.isConnected = true }
+        // NOTE: do NOT set isConnected = true here. Connection state comes from
+        // delegate callbacks and from the first received sample.
     }
 
     func stop() {
         guard isRunning else { return }
         isRunning = false
         manager.stopDeviceMotionUpdates()
-        DispatchQueue.main.async { self.isConnected = false }
+        DispatchQueue.main.async {
+            self.isConnected = false
+            self.lastSampleDate = nil
+        }
+    }
+
+    /// Starts updates if not already running; safe to call on view appear so
+    /// connection callbacks flow before the user hits Record.
+    func startIfNeeded() {
+        guard manager.isDeviceMotionAvailable else { return }
+        start()
     }
 
     func clearSamples() {
         samples.removeAll()
+        lastSampleDate = nil
     }
 
     func calibrate(samples window: [BootSample]) {
@@ -128,6 +156,9 @@ extension MotionManager: CMHeadphoneMotionManagerDelegate {
         DispatchQueue.main.async { self.isConnected = true }
     }
     @objc func headphoneMotionManagerDidDisconnect(_ manager: CMHeadphoneMotionManager) {
-        DispatchQueue.main.async { self.isConnected = false }
+        DispatchQueue.main.async {
+            self.isConnected = false
+            self.lastSampleDate = nil
+        }
     }
 }

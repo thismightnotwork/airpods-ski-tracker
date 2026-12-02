@@ -12,7 +12,9 @@ struct AirPodsSkiTrackerApp: App {
         do {
             return try ModelContainer(for: schema, configurations: [modelConfiguration])
         } catch {
-            fatalError("Could not create ModelContainer: \(error)")
+            // Never crash the app on store failure — fall back to an in-memory
+            // store so the user can still record a session.
+            return try! ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
         }
     }()
 
