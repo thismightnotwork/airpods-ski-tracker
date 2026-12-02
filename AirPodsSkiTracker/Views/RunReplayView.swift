@@ -272,12 +272,12 @@ final class ReplayCoordinator: NSObject {
         skier.simdOrientation = simd_quatf(angle: Float(hit.heading), axis: simd_float3(0, 1, 0))
 
         if let l = ReplayMath.nearestIn(leftLog, at: t) {
-            leftBoot.applyRelative(Self.doubleQuat(l.quat), ghost: false)
+            leftBoot.applyRelative(l.quat, ghost: false)
         } else {
             leftBoot.applyRelative(Self.identityQuat, ghost: false)
         }
         if let r = ReplayMath.nearestIn(rightLog, at: t) {
-            rightBoot.applyRelative(Self.doubleQuat(r.quat), ghost: false)
+            rightBoot.applyRelative(r.quat, ghost: false)
         } else {
             rightBoot.applyRelative(Self.identityQuat, ghost: false)
         }
@@ -290,9 +290,4 @@ final class ReplayCoordinator: NSObject {
     }
 
     private static let identityQuat = simd_quatd(ix: 0, iy: 0, iz: 0, r: 1)
-
-    private static func doubleQuat(_ q: simd_quatf) -> simd_quatd {
-        let v = q.vector
-        return simd_quatd(ix: Double(v.x), iy: Double(v.y), iz: Double(v.z), r: Double(v.w))
-    }
 }
