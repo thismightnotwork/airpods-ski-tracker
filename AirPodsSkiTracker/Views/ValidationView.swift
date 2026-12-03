@@ -1,6 +1,9 @@
 import SwiftUI
 import Charts
 
+/// Phase 0 diagnostics: live roll per boot and raw CSV export. Presented from
+/// Settings, so it deliberately does not own a NavigationStack. It also never
+/// stops `MotionManager` on exit: a recording may be running in the background.
 struct ValidationView: View {
     @State private var motion = MotionManager.shared
     @State private var logger = SensorLogger.shared
@@ -10,6 +13,10 @@ struct ValidationView: View {
     /// Throttle box: the chart re-renders at most ~4 Hz even though samples
     /// arrive at 12–25 Hz.
     @State private var uiGate = UIThrottle()
+    /// The sample handler (and its owner) that was installed before logging
+    /// started — usually the active recording — restored when logging stops.
+    @State private var previousSampleHandler: ((BootSample) -> Void)? = nil
+    @State private var previousSampleOwner: String? = nil
 
     final class UIThrottle {
         var last = Date.distantPast
@@ -22,98 +29,168 @@ struct ValidationView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 16) {
-                connectionStatus
+        ZStack {
+            AppBackground()
+            ScrollView {
+                VStack(spacing: 14) {
+                    statusCard
+                    loggingCard
+                    chartCard
+                    actions
+                }
+                .padding(16)
+            }
+        }
+        .navigationTitle("Diagnostics")
+        .navigationBarTitleDisplayMode(.inline)
+        .task {
+            motion.startIfNeeded()
+        }
+        .onDisappear {
+            if isLogging { stopLogging() }
+        }
+    }
 
-                VStack(spacing: 8) {
-                    Text(isLogging ? "Logging raw motion…" : "Ready to log")
-                        .font(.title2).bold()
-                    Text("\(logger.sampleCount) samples captured")
-                        .foregroundStyle(.secondary)
-                    if let url = logger.fileURL {
-                        Text(url.lastPathComponent)
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
-                    }
+    private var statusCard: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(statusColor)
+                        .frame(width: 8, height: 8)
+                    Text(statusText)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Theme.secondaryText)
+                    Spacer()
+                    Text(motion.isAvailable ? "Motion OK" : "Motion unavailable")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(motion.isAvailable ? Theme.mint : Theme.danger)
                 }
 
-                // Live roll per side
+                HStack(spacing: 10) {
+                    budPill(.left)
+                    budPill(.right)
+                    Spacer()
+                }
+            }
+        }
+    }
+
+    private var loggingCard: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(isLogging ? "Logging raw motion…" : "Ready to log")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white)
+                Text("\(logger.sampleCount) samples captured")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.secondaryText)
+                if let url = logger.fileURL {
+                    Text(url.lastPathComponent)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(Theme.tertiaryText)
+                        .lineLimit(1)
+                }
+            }
+        }
+    }
+
+    private var chartCard: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("Live roll")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white)
+                    Spacer()
+                    legendDot(Theme.left, "Left")
+                    legendDot(Theme.right, "Right")
+                }
                 Chart(Array(recent.suffix(120)), id: \.timestamp) { s in
                     LineMark(
                         x: .value("t", s.timestamp),
                         y: .value("roll (deg)", s.roll * 180 / .pi)
                     )
-                    .foregroundStyle(s.side == .left ? Color.blue : Color.orange)
+                    .interpolationMethod(.catmullRom)
+                    .foregroundStyle(s.side == .left ? Theme.left : Theme.right)
                 }
-                .frame(height: 200)
-
-                Spacer()
-
-                Button {
-                    if isLogging { stopLogging() } else { startLogging() }
-                } label: {
-                    Label(isLogging ? "Stop & Save CSV" : "Start Logging", systemImage: isLogging ? "stop.circle" : "record.circle")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(isLogging ? .red : .blue)
-                .controlSize(.large)
-
-                if let url = exportURL {
-                    ShareLink(item: url) {
-                        Label("Share CSV", systemImage: "square.and.arrow.up")
+                .chartYAxis {
+                    AxisMarks(position: .leading) {
+                        AxisGridLine().foregroundStyle(Color.white.opacity(0.08))
+                        AxisValueLabel().foregroundStyle(Theme.tertiaryText)
                     }
                 }
+                .chartXAxis {
+                    AxisMarks {
+                        AxisValueLabel().foregroundStyle(Theme.tertiaryText)
+                    }
+                }
+                .frame(height: 210)
             }
-            .padding()
-            .navigationTitle("Sensor Validation")
-            .task {
-                motion.startIfNeeded()
+        }
+    }
+
+    private var actions: some View {
+        VStack(spacing: 10) {
+            Button {
+                if isLogging { stopLogging() } else { startLogging() }
+            } label: {
+                Label(isLogging ? "Stop & Save CSV" : "Start Logging",
+                      systemImage: isLogging ? "stop.fill" : "record.circle")
             }
-            .onDisappear {
-                if !isLogging {
-                    motion.stop()
+            .buttonStyle(FilledButtonStyle(tint: isLogging ? Theme.danger : Theme.ice,
+                                           foreground: isLogging ? .white : Theme.night))
+
+            if let url = exportURL {
+                ShareLink(item: url) {
+                    Label("Share CSV", systemImage: "square.and.arrow.up")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Theme.ice)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 13)
+                        .background(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .strokeBorder(Theme.ice.opacity(0.35), lineWidth: 1)
+                        )
                 }
             }
+
+            Text("Raw CoreMotion samples, one row per update. Use this to check that both buds stream and that the mount is stable before a ski day.")
+                .font(.system(size: 11))
+                .foregroundStyle(Theme.tertiaryText)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
-    private var connectionStatus: some View {
-        HStack(spacing: 8) {
-            Circle()
-                .fill(statusColor)
-                .frame(width: 10, height: 10)
-            Text(statusText)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Spacer()
-            budDot(side: .left, label: "L bud")
-            budDot(side: .right, label: "R bud")
-            Text(motion.isAvailable ? "Motion OK" : "Motion unavailable")
-                .font(.caption)
-                .foregroundStyle(motion.isAvailable ? .green : .red)
-        }
-    }
-
-    /// Per-bud live indicator. AirPods stream motion from ONE bud at a time;
-    /// the dot goes green only while that bud is actively delivering samples.
-    private func budDot(side: BootSide, label: String) -> some View {
+    private func budPill(_ side: BootSide) -> some View {
         let live = side == .left ? motion.hud.leftLive : motion.hud.rightLive
-        return HStack(spacing: 4) {
-            Circle()
-                .fill(live ? Color.green : Color.gray.opacity(0.4))
-                .frame(width: 8, height: 8)
+        let seen = side == .left ? motion.hud.leftSeen : motion.hud.rightSeen
+        let color: Color = live ? Theme.mint : (seen ? Theme.secondaryText : Theme.tertiaryText)
+        return HStack(spacing: 5) {
+            Circle().fill(color).frame(width: 7, height: 7)
+            Text(side == .left ? "L bud" : "R bud")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(live ? Theme.mint : Theme.secondaryText)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5)
+        .background(Capsule().fill(Color.white.opacity(0.05)))
+    }
+
+    private func legendDot(_ color: Color, _ label: String) -> some View {
+        HStack(spacing: 4) {
+            Circle().fill(color).frame(width: 6, height: 6)
             Text(label)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+                .font(.system(size: 10))
+                .foregroundStyle(Theme.secondaryText)
         }
     }
 
     private var statusColor: Color {
-        if motion.hud.receiving { return .green }
+        if motion.hud.receiving { return Theme.mint }
         if motion.isAvailable { return .yellow }
-        return .red
+        return Theme.danger
     }
 
     private var statusText: String {
@@ -124,26 +201,33 @@ struct ValidationView: View {
     }
 
     private func startLogging() {
-        motion.clearSamples()
         recent = []
-        if let url = logger.start() {
-            exportURL = url
-        }
-        motion.onRawMotion = { m in logger.log(m) }
-        motion.onSample = { s in
+        guard logger.start() != nil else { return }
+        exportURL = logger.fileURL
+        isLogging = true
+
+        // Chain onto any handler already installed (e.g. an active recording)
+        // instead of clobbering it.
+        let previous = motion.onSample
+        previousSampleHandler = previous
+        previousSampleOwner = motion.onSampleOwner
+        motion.setSampleHandler(owner: "diagnostics") { s in
+            previous?(s)
             guard uiGate.allow() else { return }
             recent.append(s)
             if recent.count > 500 { recent.removeFirst(recent.count - 500) }
         }
+        motion.onRawMotion = { m in logger.log(m) }
         motion.start()
-        isLogging = true
     }
 
     private func stopLogging() {
         isLogging = false
-        motion.stop()
         motion.onRawMotion = nil
-        motion.onSample = nil
+        motion.setSampleHandler(owner: previousSampleOwner ?? "diagnostics",
+                                previousSampleHandler)
+        previousSampleHandler = nil
+        previousSampleOwner = nil
         exportURL = logger.stop()
     }
 }

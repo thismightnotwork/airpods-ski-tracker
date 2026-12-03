@@ -67,6 +67,15 @@ final class MotionManager: NSObject {
     /// Full baseline pose per side (roll/pitch/yaw + quaternion) for the 3D preview.
     var baselines: [BootSide: BootBaseline] = [:]
 
+    /// Consecutive steady samples per side, used to auto-zero a bud that never
+    /// got calibrated (e.g. the stream handed over during the run). Without
+    /// this the newly active bud reports 0° forever and no turns register.
+    private var steadyStreak: [BootSide: Int] = [:]
+
+    /// Only auto-zero during a run; before the run the explicit calibration
+    /// flow decides the neutral pose.
+    var autoZeroEnabled = false
+
     var samples: [BootSample] = []
     private let maxSamples = 60 * 60 // ~1 hour at ~1 Hz min; actual ~12 Hz
 
@@ -92,8 +101,29 @@ final class MotionManager: NSObject {
     }
     private(set) var hud = HUD()
     private var lastHudPublish = Date.distantPast
+    /// Keeps the HUD (and the live/estimated flags) fresh even when samples
+    /// stop arriving during a bud handover.
+    private var hudTimer: Timer?
 
     var onSample: ((BootSample) -> Void)?
+
+    /// Who currently owns `onSample`, so a component can clear only its own
+    /// handler. Without this, stopping a run wipes the diagnostics logger's
+    /// chained handler (and vice versa).
+    private(set) var onSampleOwner: String?
+
+    /// Installs the sample handler and records its owner.
+    func setSampleHandler(owner: String, _ handler: ((BootSample) -> Void)?) {
+        onSample = handler
+        onSampleOwner = handler == nil ? nil : owner
+    }
+
+    /// Clears the handler only if `owner` still owns it.
+    func clearSampleHandler(owner: String) {
+        guard onSampleOwner == owner else { return }
+        onSample = nil
+        onSampleOwner = nil
+    }
 
     /// Optional raw-motion tap for the Phase 0 validation spike (CSV logging).
     var onRawMotion: ((CMDeviceMotion) -> Void)?
@@ -110,6 +140,7 @@ final class MotionManager: NSObject {
             lastError = "Headphone motion not available. Check AirPods connection & permissions."
             return
         }
+        startHUDTimer()
         guard !isRunning else { return }
         isRunning = true
         manager.startDeviceMotionUpdates(to: queue) { [weak self] motion, error in
@@ -151,6 +182,7 @@ final class MotionManager: NSObject {
                     self.latestBySide[sample.side] = sample
                     self.everSeenBySide[sample.side] = true
                     self.activeSide = sample.side
+                    self.autoZeroIfSteady(sample)
                 }
                 if !self.isConnected { self.isConnected = true }
                 self.publishHUD()
@@ -166,6 +198,8 @@ final class MotionManager: NSObject {
         guard isRunning else { return }
         isRunning = false
         manager.stopDeviceMotionUpdates()
+        hudTimer?.invalidate()
+        hudTimer = nil
         DispatchQueue.main.async {
             self.isConnected = false
             self.lastSampleDate = nil
@@ -181,10 +215,11 @@ final class MotionManager: NSObject {
     }
 
     /// Refreshes `hud`, throttled to ~4 Hz. Called on the main thread whenever
-    /// a sample arrives; recomputes only after the throttle window elapses.
-    private func publishHUD() {
+    /// a sample arrives and by `hudTimer` so the live flags expire even if the
+    /// active bud stops streaming mid-handover.
+    private func publishHUD(force: Bool = false) {
         let now = Date()
-        guard now.timeIntervalSince(lastHudPublish) >= 0.25 else { return }
+        if !force, now.timeIntervalSince(lastHudPublish) < 0.20 { return }
         lastHudPublish = now
 
         var h = HUD()
@@ -195,34 +230,47 @@ final class MotionManager: NSObject {
         h.rightSeen = everSeenBySide[.right] == true
 
         func measuredAngle(_ side: BootSide) -> Double? {
-            guard let s = latestBySide[side] else { return nil }
-            let base = baselineRoll[side] ?? 0
+            guard let s = latestBySide[side], let base = baselineRoll[side] else { return nil }
             return (s.roll - base) * 180.0 / .pi
         }
         /// Display-only estimate: while one bud streams, the other boot's roll
         /// plane is nearly identical, so the streaming bud's angle stands in.
         func estimatedAngle(_ side: BootSide) -> Double? {
             let other: BootSide = side == .left ? .right : .left
-            guard isBudLive(other), let s = latestBySide[other] else { return nil }
-            let base = baselineRoll[other] ?? 0
+            guard isBudLive(other), let s = latestBySide[other], let base = baselineRoll[other] else { return nil }
             return (s.roll - base) * 180.0 / .pi
         }
 
-        if let a = measuredAngle(.left) {
+        // If neither bud is live, leave the angle at zero: holding the last
+        // reading forever makes a dead boot look like it is still carving.
+        if isBudLive(.left), let a = measuredAngle(.left) {
             h.leftAngle = a
-            h.leftLive = isBudLive(.left)
+            h.leftLive = true
         } else if let e = estimatedAngle(.left) {
             h.leftAngle = e
             h.leftEstimated = true
         }
-        if let a = measuredAngle(.right) {
+
+        if isBudLive(.right), let a = measuredAngle(.right) {
             h.rightAngle = a
-            h.rightLive = isBudLive(.right)
+            h.rightLive = true
         } else if let e = estimatedAngle(.right) {
             h.rightAngle = e
             h.rightEstimated = true
         }
+
         hud = h
+    }
+
+    /// Runs a light 4 Hz timer on the main run loop so the HUD updates even
+    /// when no samples are arriving (stream handover, bud removed, etc.).
+    private func startHUDTimer() {
+        guard hudTimer == nil else { return }
+        let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
+            self?.publishHUD(force: true)
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        hudTimer = timer
     }
 
     /// Starts updates if not already running; safe to call on view appear so
@@ -235,7 +283,49 @@ final class MotionManager: NSObject {
     func clearSamples() {
         samples.removeAll()
         lastSampleDate = nil
+        lastSampleDateBySide = [:]
+        latestBySide = [:]
+        everSeenBySide = [:]
+        activeSide = nil
+        steadyStreak = [:]
+        publishHUD(force: true)
     }
+
+    /// Clears the neutral pose so the next run must be calibrated again.
+    func resetCalibration() {
+        baselineRoll.removeAll()
+        baselines.removeAll()
+        steadyStreak.removeAll()
+        publishHUD(force: true)
+    }
+
+    /// A bud that has no baseline yet is zeroed once it has been still for
+    /// ~1.5 s (standing on flat ground or riding a lift). This matters because
+    /// AirPods stream from one bud at a time: after a handover the new bud can
+    /// be the only source of turns, and without a baseline it would read 0°.
+    /// The long steady gate avoids capturing a baseline mid-carve.
+    private func autoZeroIfSteady(_ sample: BootSample) {
+        guard autoZeroEnabled, baselineRoll[sample.side] == nil else { return }
+        let steady = sample.rotationRateMagnitude < 0.20
+            && sample.userAccelMagnitude < 0.25
+        if steady {
+            let n = (steadyStreak[sample.side] ?? 0) + 1
+            steadyStreak[sample.side] = n
+            if n >= 15 {
+                baselineRoll[sample.side] = sample.roll
+                baselines[sample.side] = BootBaseline(
+                    roll: sample.roll,
+                    pitch: sample.pitch,
+                    yaw: sample.yaw,
+                    quat: sample.quat
+                )
+                steadyStreak[sample.side] = 0
+            }
+        } else {
+            steadyStreak[sample.side] = 0
+        }
+    }
+
     func calibrate(samples window: [BootSample]) {
         var sums: [BootSide: (sumRoll: Double, sumPitch: Double, sumYaw: Double, n: Int)] = [:]
         var quats: [BootSide: [simd_quatd]] = [:]
@@ -263,8 +353,10 @@ final class MotionManager: NSObject {
     }
 
     /// Baseline-corrected edge angle in degrees (signed). Positive = one direction.
+    /// Returns 0 for a side that was never calibrated, so a late-streaming or
+    /// uncalibrated bud can't inject raw roll into turns/metrics.
     func edgeAngleDegrees(_ sample: BootSample) -> Double {
-        let base = baselineRoll[sample.side] ?? 0
+        guard let base = baselineRoll[sample.side] else { return 0 }
         return (sample.roll - base) * 180.0 / .pi
     }
 }

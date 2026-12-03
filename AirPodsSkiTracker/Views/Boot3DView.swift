@@ -31,7 +31,6 @@ struct Boot3DView: UIViewRepresentable {
         let leftBoot: SkiBootNode
         let rightBoot: SkiBootNode
         private var displayLink: CADisplayLink?
-        private static let identityQuat = simd_quatd(ix: 0, iy: 0, iz: 0, r: 1)
 
         init(motion: MotionManager) {
             self.motion = motion
@@ -74,74 +73,78 @@ struct Boot3DView: UIViewRepresentable {
             applyBoot(rightBoot, side: .right)
         }
 
-        /// Real pose when this side streams; otherwise estimate from the other
-        /// boot (both boots share the same roll plane, so the streaming bud's
-        /// baseline-relative attitude is a reasonable stand-in). The estimate
-        /// is display-only — it never feeds turn detection or metrics.
+        /// Drives each boot from the same baseline-relative edge angle the HUD
+        /// shows, so the model and the number can never disagree. While one bud
+        /// streams, the other boot is drawn as a translucent estimate.
         private func applyBoot(_ boot: SkiBootNode, side: BootSide) {
-            let other: BootSide = side == .left ? .right : .left
-            if let s = motion.latestBySide[side], let b = motion.baselines[side] {
-                boot.applyRelative(SkiMetrics.relativeAttitude(current: s.quat, baseline: b.quat), ghost: false)
-                return
-            }
-            if motion.isBudLive(other), let s = motion.latestBySide[other], let b = motion.baselines[other] {
-                boot.applyRelative(SkiMetrics.relativeAttitude(current: s.quat, baseline: b.quat), ghost: true)
-                return
-            }
-            boot.applyRelative(Self.identityQuat, ghost: false)
+            let isLeft = side == .left
+            let angle = isLeft ? motion.hud.leftAngle : motion.hud.rightAngle
+            let estimated = isLeft ? motion.hud.leftEstimated : motion.hud.rightEstimated
+            boot.applyLean(angle, ghost: estimated)
         }
 
         private func setupScene() {
             scene.background.contents = UIColor.clear
 
-            // Floor: a flat plane is much cheaper than SCNFloor + reflections.
-            // Boot soles sit at y = -0.648, so the floor sits just under them.
-            let floorGeometry = SCNPlane(width: 14, height: 14)
+            // Snow surface: a flat plane is much cheaper than SCNFloor +
+            // reflections. Boot soles sit at y = -0.648, so it sits just under.
+            let floorGeometry = SCNPlane(width: 20, height: 20)
             let floorMaterial = SCNMaterial()
-            floorMaterial.diffuse.contents = UIColor(red: 0.05, green: 0.11, blue: 0.21, alpha: 1)
+            floorMaterial.diffuse.contents = UIColor(red: 0.09, green: 0.15, blue: 0.24, alpha: 1)
+            floorMaterial.roughness.contents = 0.95
             floorGeometry.materials = [floorMaterial]
             let floorNode = SCNNode(geometry: floorGeometry)
             floorNode.eulerAngles = SCNVector3(-Float.pi / 2, 0, 0)
             floorNode.position = SCNVector3(0, -0.65, 0)
             scene.rootNode.addChildNode(floorNode)
 
-            // Boots (toes point forward, +Z)
+            // Boots (toes point forward, +Z). A ski stance is ~30 cm apart.
             let leftNode = SCNNode()
             leftNode.addChildNode(leftBoot)
-            leftNode.position = SCNVector3(-0.55, 0, 0)
+            leftNode.position = SCNVector3(-0.28, 0, 0)
             scene.rootNode.addChildNode(leftNode)
 
             let rightNode = SCNNode()
             rightNode.addChildNode(rightBoot)
-            rightNode.position = SCNVector3(0.55, 0, 0)
+            rightNode.position = SCNVector3(0.28, 0, 0)
             scene.rootNode.addChildNode(rightNode)
 
             // Camera BEHIND the skier (heels side): toes point +Z, so the
             // camera sits at negative Z looking forward over the boots.
             let camera = SCNCamera()
-            camera.fieldOfView = 48
+            camera.fieldOfView = 44
             let cameraNode = SCNNode()
             cameraNode.camera = camera
-            cameraNode.position = SCNVector3(0, 1.35, -5.2)
-            cameraNode.look(at: SCNVector3(0, -0.15, 0))
+            cameraNode.position = SCNVector3(0, 0.80, -2.30)
+            cameraNode.look(at: SCNVector3(0, -0.18, 0))
             scene.rootNode.addChildNode(cameraNode)
 
-            // Lights (key light from behind the camera so the visible side is lit)
+            // Key light from behind the camera so the visible side is lit.
             let ambient = SCNLight()
             ambient.type = .ambient
-            ambient.intensity = 550
+            ambient.intensity = 520
             let ambientNode = SCNNode()
             ambientNode.light = ambient
             scene.rootNode.addChildNode(ambientNode)
 
             let directional = SCNLight()
             directional.type = .directional
-            directional.intensity = 900
+            directional.intensity = 950
             let directionalNode = SCNNode()
             directionalNode.light = directional
             directionalNode.position = SCNVector3(-3, 6, -4)
             directionalNode.look(at: SCNVector3(0, -0.2, 0))
             scene.rootNode.addChildNode(directionalNode)
+
+            let rim = SCNLight()
+            rim.type = .directional
+            rim.intensity = 450
+            rim.color = UIColor(red: 0.55, green: 0.78, blue: 1.0, alpha: 1)
+            let rimNode = SCNNode()
+            rimNode.light = rim
+            rimNode.position = SCNVector3(3, 3, 5)
+            rimNode.look(at: SCNVector3(0, 0, 0))
+            scene.rootNode.addChildNode(rimNode)
         }
     }
 }
@@ -165,6 +168,7 @@ private final class DisplayLinkProxy: NSObject {
 final class SkiBootNode: SCNNode {
     private let anklePivot = SCNNode()
     private var current = simd_quatd(ix: 0, iy: 0, iz: 0, r: 1)
+    private var currentLean: Double = 0
 
     init(color: UIColor, podOnSide: Float) {
         super.init()
@@ -238,11 +242,25 @@ final class SkiBootNode: SCNNode {
     /// `ghost` renders the boot translucent — used for the estimated pose of a
     /// boot whose bud isn't currently streaming (display-only guess).
     func applyRelative(_ target: simd_quatd, ghost: Bool) {
+        // Reset the eased lean so a later applyLean starts from upright
+        // instead of lurching from a stale angle.
+        currentLean = 0
         current = SkiMetrics.slerp(current, target, t: 0.3)
         let v = current.vector
         anklePivot.simdOrientation = simd_quatf(
             ix: Float(v.x), iy: Float(v.y), iz: Float(v.z), r: Float(v.w)
         )
+        anklePivot.opacity = ghost ? 0.45 : 1.0
+    }
+
+    /// Leans the boot around its forward (+Z) axis by a signed edge angle.
+    /// This is the same number the HUD shows, so the model always matches the
+    /// measurement. Positive degrees lean to the skier's right.
+    func applyLean(_ degrees: Double, ghost: Bool) {
+        let clamped = max(-70.0, min(70.0, degrees))
+        let target = clamped * .pi / 180.0
+        currentLean += (target - currentLean) * 0.25
+        anklePivot.eulerAngles = SCNVector3(0, 0, Float(-currentLean))
         anklePivot.opacity = ghost ? 0.45 : 1.0
     }
 

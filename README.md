@@ -1,8 +1,15 @@
 # AirPods Ski Tracker
 
-iOS + watchOS app that mounts one AirPod on each ski boot and uses the AirPods' built-in IMU (`CMHeadphoneMotionManager`) to track per-boot metrics: edge angle, turns, g-force, L/R symmetry, early edging.
+iOS + watchOS app that mounts one AirPod on each ski boot and uses the AirPods' built-in IMU (`CMHeadphoneMotionManager`) to track per-boot metrics: edge angle, turns, g-force, turn-to-turn symmetry, early edging.
 
 v1 = record & review (no real-time coaching).
+
+## Screens
+- **Record** — live 3D view of both boots from behind the skier, per-boot edge angle cards, turns/speed/max edge/vertical, and a pinned **Stop & Save** control.
+- **History** — season totals, run cards, and per-run detail with an edge-angle chart and turn list.
+- **Settings** — calibration status/reset, AirPods setup steps, and a diagnostics link (sensor validation + raw CSV export).
+- **3D Replay** — the GPS track becomes the slope; boots only (no skis), filmed from behind, leaning with the recorded motion.
+
 
 ## Requirements
 - macOS with Xcode 15+
@@ -24,6 +31,12 @@ v1 = record & review (no real-time coaching).
 3. Mount one AirPod in a waterproof pouch on each boot strap. Keep the charging case closed while skiing.
 4. Grant Motion & Location permissions on first launch.
 5. On flat ground, tap **Calibrate & Record** and stand neutral for 3 s to capture the baseline roll per boot.
+6. If only one bud streams, drop the silent bud in its case for ~3 s and take it back out to hand the stream over (the Record screen shows a hint).
+
+## Verification
+- `Scripts/verify_core.sh` compiles and runs the pure-math tests (metrics, replay math, meshes).
+- `.github/workflows/build.yml` typechecks every iOS and watchOS source, runs the core tests, then builds both targets with XcodeGen + Xcode.
+- Codemagic runs the same XcodeGen + unsigned device build and publishes an IPA under `artifacts/`.
 
 ## Known limitations (v1)
 - Edge angles are estimates relative to gravity; slope is approximated from GPS + barometric altitude.
@@ -47,13 +60,25 @@ AirPodsSkiTracker/
   AirPodsSkiTrackerApp.swift
   Info.plist
   Models/Run.swift
+  Core/Metrics.swift
+  Core/ReplayMath.swift
+  Core/SkiMesh.swift
   Services/MotionManager.swift
   Services/RunRecorder.swift
+  Services/SensorLogger.swift
+  Views/DesignSystem.swift
   Views/ContentView.swift
   Views/RecordingView.swift
+  Views/Boot3DView.swift
   Views/HistoryView.swift
   Views/RunDetailView.swift
+  Views/RunReplayView.swift
+  Views/ValidationView.swift
   Views/SettingsView.swift
 AirPodsSkiTrackerWatch/
   AirPodsSkiTrackerWatchApp.swift
+Tests/
+  main.swift
+Scripts/
+  verify_core.sh
 ```

@@ -4,13 +4,13 @@ struct ContentView: View {
     var body: some View {
         TabView {
             RecordingView()
-                .tabItem { Label("Record", systemImage: "record.circle") }
-            ValidationView()
-                .tabItem { Label("Validate", systemImage: "waveform.path.ecg") }
+                .tabItem { Label("Record", systemImage: "figure.skiing.downhill") }
             HistoryView()
-                .tabItem { Label("History", systemImage: "clock") }
+                .tabItem { Label("History", systemImage: "clock.arrow.circlepath") }
             SettingsView()
-                .tabItem { Label("Settings", systemImage: "gear") }
+                .tabItem { Label("Settings", systemImage: "gearshape.fill") }
         }
+        .tint(Theme.ice)
+        .preferredColorScheme(.dark)
     }
 }

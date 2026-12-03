@@ -1,4 +1,5 @@
 import Foundation
+import simd
 
 // Re-import the core metrics by compiling Core/Metrics.swift alongside this file.
 
@@ -11,9 +12,9 @@ func assertEqual(_ a: Double, _ b: Double, _ msg: String, eps: Double = 1e-9) {
     }
 }
 
-// earlyEdgingScore
-assertEqual(SkiMetrics.earlyEdgingScore([1,2,3,4,5]), 4.0/5.0, "earlyEdging peak at end")
-assertEqual(SkiMetrics.earlyEdgingScore([5,4,3,2,1]), 0.0, "earlyEdging peak at start")
+// earlyEdgingScore (higher = peak earlier in the turn)
+assertEqual(SkiMetrics.earlyEdgingScore([1,2,3,4,5]), 0.0, "earlyEdging peak at end")
+assertEqual(SkiMetrics.earlyEdgingScore([5,4,3,2,1]), 1.0, "earlyEdging peak at start")
 assertEqual(SkiMetrics.earlyEdgingScore([1,2]), 0, "earlyEdging too few")
 
 // edgeSimilarity
@@ -21,14 +22,20 @@ assertEqual(SkiMetrics.edgeSimilarity(lefts: [30,30], rights: [30,30]), 1.0, "si
 assertEqual(SkiMetrics.edgeSimilarity(lefts: [30,30], rights: [60,60]), 0.5, "similarity half")
 assertEqual(SkiMetrics.edgeSimilarity(lefts: [], rights: [1]), 0, "similarity empty")
 
-// gForce
-assertEqual(SkiMetrics.gForce(from: 9.81), 1.0, "gForce 1g")
+// gForce (userAcceleration is already in g)
+assertEqual(SkiMetrics.gForce(from: 2.5), 2.5, "gForce passthrough")
 
 // edgeAngleDegrees
 assertEqual(SkiMetrics.edgeAngleDegrees(roll: .pi/2, baseline: 0), 90.0, "edgeAngle 90deg")
 
+// courseDelta: shortest signed change between two GPS courses
+assertEqual(SkiMetrics.courseDelta(from: 350, to: 10), 20, "courseDelta wraps forward")
+assertEqual(SkiMetrics.courseDelta(from: 10, to: 350), -20, "courseDelta wraps backward")
+assertEqual(SkiMetrics.courseDelta(from: 0, to: 180), 180, "courseDelta 180 keeps sign")
+assertEqual(SkiMetrics.courseDelta(from: 0, to: 190), -170, "courseDelta takes the short way")
+assertEqual(SkiMetrics.courseDelta(from: 90, to: 90), 0, "courseDelta same heading")
+
 // Quaternion attitude math
-import simd
 let ident = simd_quatd(ix: 0, iy: 0, iz: 0, r: 1)
 let qz90 = simd_quatd(angle: .pi / 2, axis: simd_double3(0, 0, 1))
 let qz90Rel = SkiMetrics.relativeAttitude(current: qz90, baseline: ident)
@@ -93,6 +100,17 @@ if ReplayMath.nearest(points: mp, side: 0, at: 1.0) == nil { print("PASS: neares
 
 // MotionPoint quat roundtrip
 assertEqual(mp[1].quat.vector.x, 0.1, "MotionPoint quat roundtrip", eps: 1e-9)
+
+// MotionPoint rollDeg roundtrip + legacy logs (no rollDeg) still decode
+let rp = MotionPoint(t: 1, side: 0, quat: ident, rollDeg: 42.5)
+assertEqual(rp.rollDeg ?? -1, 42.5, "MotionPoint rollDeg roundtrip")
+let legacyJSON = #"{"t":0,"side":0,"x":0,"y":0,"z":0,"w":1}"#.data(using: .utf8)!
+if let decoded = try? JSONDecoder().decode(MotionPoint.self, from: legacyJSON),
+   decoded.rollDeg == nil {
+    print("PASS: legacy MotionPoint decodes without rollDeg")
+} else {
+    print("FAIL: legacy MotionPoint should decode with nil rollDeg"); exit(1)
+}
 
 // --- SkiMesh / BootMesh ---
 

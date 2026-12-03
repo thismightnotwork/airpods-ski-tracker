@@ -24,10 +24,11 @@ targets:
         NSLocationWhenInUseUsageDescription: "Location is used to track your run, estimate slope, and segment turns."
         NSLocationAlwaysAndWhenInUseUsageDescription: "Background location keeps recording your run while the phone is in your pocket."
         UIBackgroundModes: [location]
+        UILaunchScreen: {}
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.airpodsskitracker.app
-        SWIFT_VERSION: "5.9"
+        SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
         INFOPLIST_FILE: AirPodsSkiTracker/Info.plist
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -43,9 +44,11 @@ targets:
       path: AirPodsSkiTrackerWatch/Info.plist
       properties:
         CFBundleDisplayName: EdgePods
+        WKApplication: true
+        WKCompanionAppBundleIdentifier: com.airpodsskitracker.app
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.airpodsskitracker.watch
-        SWIFT_VERSION: "5.9"
+        SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "4"
         SKIP_INSTALL: YES

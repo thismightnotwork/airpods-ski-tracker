@@ -3,122 +3,102 @@ import SwiftData
 
 struct RecordingView: View {
     @Environment(\.modelContext) private var modelContext
-    @State private var recorder = RunRecorder()
+    @State private var recorder = RunRecorder.shared
     @State private var motion = MotionManager.shared
-    @State private var calibrationSamples: [BootSample] = []
-    @State private var isCalibrating = false
-    @State private var waitingForBud = false
-    @State private var calibrationCountdown = 3
-    @State private var calibrationTimer: Timer?
-    /// Bumped by the calibration timer so live calibration angles keep
-    /// refreshing (1 Hz) even while waiting for the second bud to stream.
-    @State private var calibrationTick = 0
+    @State private var showCalibration = false
+    @State private var showSaved = false
+
+    private var isRecording: Bool { recorder.isRecording }
+    private var calibrated: Bool { !motion.baselines.isEmpty }
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                // Scrollable content — never pushes the controls off-screen.
+            ZStack {
+                AppBackground()
                 ScrollView {
-                    VStack(spacing: 16) {
-                        connectionStatus
-
+                    VStack(spacing: 14) {
+                        header
                         if let hint = swapHint {
-                            Text(hint)
-                                .font(.caption)
-                                .foregroundStyle(.orange)
-                                .multilineTextAlignment(.center)
+                            swapBanner(hint)
                         }
-
-                        if isCalibrating {
-                            calibrationView
-                        } else {
-                            statsView
-                        }
+                        hero
+                        angles
+                        metrics
+                        footer
                     }
-                    .padding()
-                }
-
-                // Pinned controls: Stop is ALWAYS visible and tappable.
-                controlButtons
-                    .padding(.horizontal)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 2)
                     .padding(.bottom, 8)
+                }
             }
-            .navigationTitle("EdgePods")
+            .safeAreaInset(edge: .bottom) { controls }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .principal) { brand }
+            }
             .task {
-                // Start the motion session on appear so connection callbacks
-                // flow and the status reflects the AirPods immediately.
                 motion.startIfNeeded()
             }
             .onDisappear {
                 if !recorder.isRecording {
                     motion.stop()
                 }
-                calibrationTimer?.invalidate()
-                calibrationTimer = nil
+            }
+            .sheet(isPresented: $showCalibration) {
+                CalibrationView(
+                    motion: motion,
+                    onComplete: { samples in
+                        motion.calibrate(samples: samples)
+                        showCalibration = false
+                        recorder.start()
+                    },
+                    onCancel: {
+                        motion.clearSampleHandler(owner: "calibration")
+                        showCalibration = false
+                    }
+                )
+                .interactiveDismissDisabled(true)
+                .presentationDragIndicator(.hidden)
+            }
+            .overlay(alignment: .top) {
+                if showSaved { savedToast }
             }
         }
     }
 
-    private var connectionStatus: some View {
+    // MARK: Header
+
+    private var brand: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "figure.skiing.downhill")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(Theme.ice)
+            Text("EdgePods")
+                .font(.system(size: 16, weight: .bold, design: .rounded))
+                .foregroundStyle(.white)
+        }
+    }
+
+    private var header: some View {
         HStack(spacing: 8) {
             Circle()
                 .fill(statusColor)
-                .frame(width: 10, height: 10)
-            Text(statusText)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Spacer()
-            budDot(side: .left, label: "L bud")
-            budDot(side: .right, label: "R bud")
-            Text(motion.isAvailable ? "Motion OK" : "Motion unavailable")
-                .font(.caption)
-                .foregroundStyle(motion.isAvailable ? .green : .red)
-        }
-    }
-
-    /// Per-bud live indicator. AirPods stream motion from ONE bud at a time;
-    /// the dot goes green only while that bud is actively delivering samples.
-    private func budDot(side: BootSide, label: String) -> some View {
-        let live = side == .left ? motion.hud.leftLive : motion.hud.rightLive
-        return HStack(spacing: 4) {
-            Circle()
-                .fill(live ? Color.green : Color.gray.opacity(0.4))
                 .frame(width: 8, height: 8)
-            Text(label)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+            Text(statusText)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Theme.secondaryText)
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            BudPill(side: .left, live: motion.hud.leftLive, seen: motion.hud.leftSeen)
+            BudPill(side: .right, live: motion.hud.rightLive, seen: motion.hud.rightSeen)
         }
-    }
-
-    /// Shown when one bud has never streamed this session: the user needs to
-    /// trigger a bud handover manually (drop it in the case, take it back out).
-    private var swapHint: String? {
-        guard recorder.isRecording, let run = recorder.currentRun else { return nil }
-        guard Date().timeIntervalSince(run.startedAt) > 10 else { return nil }
-        let leftSeen = motion.hud.leftSeen
-        let rightSeen = motion.hud.rightSeen
-        if leftSeen && !rightSeen {
-            return "Only the LEFT bud is streaming. Drop the RIGHT bud in its case for ~3 s, then take it back out to hand the stream over."
-        }
-        if rightSeen && !leftSeen {
-            return "Only the RIGHT bud is streaming. Drop the LEFT bud in its case for ~3 s, then take it back out to hand the stream over."
-        }
-        return nil
-    }
-
-    /// The bud that hasn't delivered any samples yet during calibration, if any.
-    private var calibrationMissingSide: BootSide? {
-        let hasLeft = calibrationSamples.contains { $0.side == .left }
-        let hasRight = calibrationSamples.contains { $0.side == .right }
-        if hasLeft && !hasRight { return .right }
-        if hasRight && !hasLeft { return .left }
-        return nil
+        .padding(.top, 2)
     }
 
     private var statusColor: Color {
-        if motion.hud.receiving { return .green }
+        if motion.hud.receiving { return Theme.mint }
         if motion.isAvailable { return .yellow }
-        return .red
+        return Theme.danger
     }
 
     private var statusText: String {
@@ -128,206 +108,455 @@ struct RecordingView: View {
         return "AirPods not connected"
     }
 
-    private var statsView: some View {
-        VStack(spacing: 16) {
-            Text(recorder.isRecording ? "Recording..." : "Ready")
-                .font(.title2).bold()
-
-            HStack(spacing: 32) {
-                statTile(title: "Turns", value: "\(recorder.turnCount)")
-                statTile(title: "Speed", value: String(format: "%.1f", recorder.currentSpeedMps * 3.6) + " km/h")
-            }
-
-            if let run = recorder.currentRun {
-                HStack(spacing: 32) {
-                    statTile(title: "Avg Edge", value: String(format: "%.0f°", run.avgEdgeAngleDeg))
-                    statTile(title: "Max Edge", value: String(format: "%.0f°", run.maxEdgeAngleDeg))
-                }
-            }
-
-            // Live L/R edge angle
-            liveEdgeAngles
+    /// Shown when one bud has never streamed this session: the user needs to
+    /// trigger a bud handover manually (drop it in the case, take it back out).
+    private var swapHint: String? {
+        guard isRecording, let run = recorder.currentRun else { return nil }
+        guard Date().timeIntervalSince(run.startedAt) > 10 else { return nil }
+        if motion.hud.leftSeen && !motion.hud.rightSeen {
+            return "Only the LEFT bud is streaming. Drop the RIGHT bud in its case for ~3 s, then take it back out to hand the stream over."
         }
+        if motion.hud.rightSeen && !motion.hud.leftSeen {
+            return "Only the RIGHT bud is streaming. Drop the LEFT bud in its case for ~3 s, then take it back out to hand the stream over."
+        }
+        return nil
     }
 
-    private var liveEdgeAngles: some View {
-        VStack(spacing: 12) {
+    private func swapBanner(_ text: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "arrow.left.arrow.right")
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(Theme.ember)
+            Text(text)
+                .font(.system(size: 11))
+                .foregroundStyle(Theme.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Theme.ember.opacity(0.10))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Theme.ember.opacity(0.25), lineWidth: 1)
+        )
+    }
+
+    // MARK: 3D hero
+
+    private var hero: some View {
+        ZStack(alignment: .bottomLeading) {
             Boot3DView(motion: motion)
-                .frame(height: 240)
-                .background(Color(.secondarySystemBackground))
-                .clipShape(RoundedRectangle(cornerRadius: 16))
-            HStack(spacing: 24) {
-                bootAngleView(side: .left, label: "Left boot")
-                bootAngleView(side: .right, label: "Right boot")
-            }
-        }
-    }
+                .frame(height: 290)
+                .frame(maxWidth: .infinity)
 
-    private func bootAngleView(side: BootSide, label: String) -> some View {
-        // Real angle when this bud streams; otherwise estimate from the other
-        // boot (same roll plane). Display-only — metrics use measured data.
-        // Values come from the throttled HUD (~4 Hz) so SwiftUI never
-        // re-renders per motion sample.
-        let isLeft = side == .left
-        let angle = isLeft ? motion.hud.leftAngle : motion.hud.rightAngle
-        let isEstimated = isLeft ? motion.hud.leftEstimated : motion.hud.rightEstimated
-        let live = isLeft ? motion.hud.leftLive : motion.hud.rightLive
-        let seen = isLeft ? motion.hud.leftSeen : motion.hud.rightSeen
-        let shownLabel = isEstimated ? "\(label) (est.)" : label
-        return VStack {
-            Text(shownLabel)
-                .font(.caption)
-                .foregroundStyle(isEstimated ? .orange : .secondary)
-            Text(String(format: "%.0f°", angle))
-                .font(.system(size: 40, weight: .bold, design: .rounded))
-                .foregroundStyle(abs(angle) > 45 ? .orange : (isEstimated ? Color.primary.opacity(0.5) : .primary))
-        }
-        .frame(maxWidth: .infinity)
-        .padding()
-        .background(Color(.secondarySystemBackground))
-        .clipShape(RoundedRectangle(cornerRadius: 16))
-        .opacity(live || seen ? 1.0 : 0.75)
-    }
+            LinearGradient(
+                colors: [.clear, Theme.night.opacity(0.88)],
+                startPoint: .center,
+                endPoint: .bottom
+            )
+            .allowsHitTesting(false)
 
-    private func statTile(title: String, value: String) -> some View {
-        VStack {
-            Text(title).font(.caption).foregroundStyle(.secondary)
-            Text(value).font(.title3).bold()
-        }
-    }
-
-    private var calibrationView: some View {
-        VStack(spacing: 16) {
-            Text("Calibration")
-                .font(.title2).bold()
-            Text("Stand neutral on flat ground.")
-                .foregroundStyle(.secondary)
-            if waitingForBud, let missing = calibrationMissingSide {
-                Text("\(missing == .left ? "LEFT" : "RIGHT") bud hasn't streamed yet — drop it in its case for ~3 s and take it back out to hand the stream over.")
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-                    .multilineTextAlignment(.center)
-                Button("Start anyway") {
-                    finishCalibration()
+            HStack(alignment: .bottom) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(isRecording ? "LIVE BOOT FORM" : "BOOT FORM")
+                        .font(.system(size: 10, weight: .bold))
+                        .tracking(1.4)
+                        .foregroundStyle(Theme.ice)
+                    Text("Viewed from behind the skier")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.secondaryText)
                 }
-                .buttonStyle(.bordered)
-            } else {
-                Text("\(calibrationCountdown)")
-                    .font(.system(size: 64, weight: .bold, design: .rounded))
+                Spacer()
+                if isRecording {
+                    HStack(spacing: 5) {
+                        Circle().fill(Theme.danger).frame(width: 7, height: 7)
+                        Text("REC")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(Theme.danger)
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(Theme.danger.opacity(0.14)))
+                }
             }
-
-            // Live angles, self-adjusting: each tile shows the current roll
-            // relative to the running neutral average, so both tiles should
-            // settle near 0° before you start.
-            HStack(spacing: 16) {
-                calibrationAngleTile(.left, label: "Left boot")
-                calibrationAngleTile(.right, label: "Right boot")
+            .padding(14)
+        }
+        .frame(height: 290)
+        .background(
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .fill(Theme.card.opacity(0.75))
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .strokeBorder(Theme.cardStroke, lineWidth: 1)
+        )
+        .overlay {
+            if !motion.isAvailable {
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .fill(Theme.night.opacity(0.78))
+                    .overlay {
+                        VStack(spacing: 8) {
+                            Image(systemName: "airpodspro")
+                                .font(.system(size: 28))
+                                .foregroundStyle(Theme.secondaryText)
+                            Text("Waiting for AirPods")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(.white)
+                        }
+                    }
             }
-            .id(calibrationTick)
-
-            Text("Angles should settle near 0° before you start.")
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
-            Text("AirPods stream one bud at a time — both sides fill in as the stream switches.")
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
         }
     }
 
-    private func calibrationAngleTile(_ side: BootSide, label: String) -> some View {
-        let angle = liveCalibrationAngle(side)
-        return VStack {
-            Text(label)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Text(angle.map { String(format: "%.0f°", $0) } ?? "—")
-                .font(.system(size: 32, weight: .bold, design: .rounded))
-                .foregroundStyle((angle.map { abs($0) } ?? 0) > 5 ? AnyShapeStyle(.orange) : AnyShapeStyle(.green))
+    // MARK: Angles + metrics
+
+    private var angles: some View {
+        HStack(spacing: 10) {
+            AngleCard(
+                side: .left,
+                degrees: motion.hud.leftAngle,
+                estimated: motion.hud.leftEstimated,
+                live: motion.hud.leftLive,
+                calibrated: motion.baselines[.left] != nil
+            )
+            AngleCard(
+                side: .right,
+                degrees: motion.hud.rightAngle,
+                estimated: motion.hud.rightEstimated,
+                live: motion.hud.rightLive,
+                calibrated: motion.baselines[.right] != nil
+            )
+        }
+    }
+
+    private var metrics: some View {
+        LazyVGrid(
+            columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)],
+            spacing: 10
+        ) {
+            MetricTile(title: "Turns", value: "\(recorder.live.turns)", accent: Theme.ice)
+            MetricTile(title: "Speed", value: String(format: "%.0f", recorder.live.speedKph), unit: "km/h")
+            MetricTile(title: "Max edge", value: String(format: "%.0f", recorder.live.maxEdge), unit: "°", accent: Theme.ember)
+            MetricTile(title: "Vertical", value: String(format: "%.0f", recorder.live.verticalMeters), unit: "m")
+        }
+    }
+
+    private var footer: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(isRecording ? "Tracking your run" : "Ready to drop in")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.white)
+            Text(footerDetail)
+                .font(.system(size: 12))
+                .foregroundStyle(Theme.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, 2)
+    }
+
+    private var footerDetail: String {
+        if isRecording {
+            return "Keep the phone on you. Stop & Save is always pinned at the bottom of the screen."
+        }
+        if !motion.baselines.isEmpty {
+            return "Neutral stance saved. Start a run whenever you're ready, or recalibrate if you remounted the AirPods."
+        }
+        return "Calibrate on flat ground with both boots straight, then start your run."
+    }
+
+    // MARK: Controls
+
+    private var controls: some View {
+        VStack(spacing: 8) {
+            if isRecording {
+                Button(role: .destructive) {
+                    stopAndSave()
+                } label: {
+                    Label("Stop & Save", systemImage: "stop.fill")
+                }
+                .buttonStyle(FilledButtonStyle(tint: Theme.danger, foreground: .white))
+            } else {
+                Button {
+                    if calibrated {
+                        recorder.start()
+                    } else {
+                        showCalibration = true
+                    }
+                } label: {
+                    Label(calibrated ? "Start run" : "Calibrate & Record",
+                          systemImage: calibrated ? "play.fill" : "scope")
+                }
+                .buttonStyle(FilledButtonStyle(tint: Theme.ice))
+
+                if calibrated {
+                    Button("Recalibrate") {
+                        showCalibration = true
+                    }
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.secondaryText)
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 10)
+        .padding(.bottom, 6)
+        .background(
+            Theme.night.opacity(0.96)
+                .overlay(alignment: .top) {
+                    Rectangle()
+                        .fill(Color.white.opacity(0.06))
+                        .frame(height: 1)
+                }
+        )
+    }
+
+    private func stopAndSave() {
+        if let finished = recorder.stop() {
+            modelContext.insert(finished)
+            try? modelContext.save()
+        }
+        withAnimation(.easeOut(duration: 0.25)) { showSaved = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
+            withAnimation(.easeIn(duration: 0.25)) { showSaved = false }
+        }
+    }
+
+    private var savedToast: some View {
+        Label("Run saved to History", systemImage: "checkmark.circle.fill")
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(Capsule().fill(Theme.mint.opacity(0.18)))
+            .overlay(Capsule().strokeBorder(Theme.mint.opacity(0.40), lineWidth: 1))
+            .padding(.top, 8)
+            .transition(.move(edge: .top).combined(with: .opacity))
+    }
+}
+
+// MARK: - Calibration
+
+/// Three-second neutral capture. Collects every sample into a reference-type
+/// buffer so the 12–25 Hz stream never re-renders SwiftUI; the visible tiles
+/// refresh at 4 Hz from that buffer.
+struct CalibrationView: View {
+    let motion: MotionManager
+    let onComplete: ([BootSample]) -> Void
+    let onCancel: () -> Void
+
+    @State private var buffer = CalibrationBuffer()
+    @State private var leftAngle: Double?
+    @State private var rightAngle: Double?
+    @State private var progress: Double = 0
+    @State private var waiting = false
+    @State private var finished = false
+    @State private var elapsed: Double = 0
+    @State private var timer: Timer? = nil
+
+    var body: some View {
+        ZStack {
+            AppBackground()
+            VStack(spacing: 22) {
+                VStack(spacing: 6) {
+                    Text("Calibrate")
+                        .font(.system(size: 26, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                    Text("Stand flat with both boots straight.")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Theme.secondaryText)
+                }
+                .padding(.top, 28)
+
+                ZStack {
+                    Circle()
+                        .stroke(Color.white.opacity(0.08), lineWidth: 8)
+                        .frame(width: 150, height: 150)
+                    Circle()
+                        .trim(from: 0, to: progress)
+                        .stroke(Theme.ice, style: StrokeStyle(lineWidth: 8, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .frame(width: 150, height: 150)
+                    VStack(spacing: 2) {
+                        if waiting {
+                            Text("Waiting")
+                                .font(.system(size: 20, weight: .bold))
+                                .foregroundStyle(Theme.ember)
+                            Text("for both buds")
+                                .font(.system(size: 11))
+                                .foregroundStyle(Theme.secondaryText)
+                        } else {
+                            Text("\(remaining)")
+                                .font(.system(size: 54, weight: .bold, design: .rounded))
+                                .foregroundStyle(.white)
+                            Text("hold still")
+                                .font(.system(size: 11))
+                                .foregroundStyle(Theme.secondaryText)
+                        }
+                    }
+                }
+
+                HStack(spacing: 10) {
+                    calibrationTile(.left, angle: leftAngle)
+                    calibrationTile(.right, angle: rightAngle)
+                }
+
+                if waiting {
+                    VStack(spacing: 10) {
+                        Text("One bud hasn't streamed yet. Drop it in its case for ~3 seconds, then take it back out to hand the stream over.")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Theme.ember)
+                            .multilineTextAlignment(.center)
+                        if !buffer.samples.isEmpty {
+                            Button("Start anyway") { finish() }
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(Theme.ice)
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                } else {
+                    Text("The mount angle is captured and zeroed out. Both tiles should read near 0°.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.tertiaryText)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 12)
+                }
+
+                Spacer(minLength: 0)
+
+                Button("Cancel") { cancel() }
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(Theme.secondaryText)
+            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 20)
+        }
+        .onAppear(perform: begin)
+        .onDisappear {
+            timer?.invalidate()
+            timer = nil
+        }
+    }
+
+    private var remaining: Int {
+        max(0, 3 - Int(progress * 3 + 0.001))
+    }
+
+    private func calibrationTile(_ side: BootSide, angle: Double?) -> some View {
+        let tint = Theme.sideTint(side)
+        let hasSamples = buffer.samples.contains { $0.side == side }
+        return VStack(spacing: 6) {
+            Text(side == .left ? "LEFT" : "RIGHT")
+                .font(.system(size: 10, weight: .semibold))
+                .tracking(1.2)
+                .foregroundStyle(Theme.secondaryText)
+            Text(angle.map { String(format: "%+.0f°", $0) } ?? "—")
+                .font(.system(size: 28, weight: .bold, design: .rounded))
+                .foregroundStyle(hasSamples ? tint : Theme.tertiaryText)
+            Text(hasSamples ? "zeroing" : "waiting")
+                .font(.system(size: 10))
+                .foregroundStyle(Theme.tertiaryText)
         }
         .frame(maxWidth: .infinity)
-        .padding()
-        .background(Color(.secondarySystemBackground))
-        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .padding(.vertical, 14)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Color.white.opacity(0.045))
+        )
     }
 
-    /// Current roll relative to the running neutral mean for this side —
-    /// the same computation `motion.calibrate` will lock in as the baseline.
-    private func liveCalibrationAngle(_ side: BootSide) -> Double? {
-        let sideSamples = calibrationSamples.filter { $0.side == side }
-        guard let last = sideSamples.last, !sideSamples.isEmpty else { return nil }
+    private func begin() {
+        buffer = CalibrationBuffer()
+        leftAngle = nil
+        rightAngle = nil
+        progress = 0
+        elapsed = 0
+        waiting = false
+        finished = false
+
+        motion.setSampleHandler(owner: "calibration") { sample in
+            buffer.add(sample)
+        }
+        motion.startIfNeeded()
+
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { t in
+            guard !finished else {
+                t.invalidate()
+                return
+            }
+            elapsed = min(elapsed + 0.25, 3.0)
+            progress = elapsed / 3.0
+            refreshTiles()
+            if elapsed >= 3.0 {
+                // Auto-finish once both sides have streamed; otherwise wait
+                // (the tiles keep refreshing and "Start anyway" stays available).
+                if missingSide == nil {
+                    finish()
+                } else {
+                    waiting = true
+                }
+            }
+        }
+    }
+
+    private func refreshTiles() {
+        leftAngle = liveAngle(.left)
+        rightAngle = liveAngle(.right)
+    }
+
+    /// Current roll relative to the running neutral mean for this side — the
+    /// same computation `motion.calibrate` will lock in as the baseline.
+    private func liveAngle(_ side: BootSide) -> Double? {
+        let sideSamples = buffer.samples.filter { $0.side == side }
+        guard let last = sideSamples.last, sideSamples.count >= 3 else { return nil }
         let mean = sideSamples.reduce(0.0) { $0 + $1.roll } / Double(sideSamples.count)
         return (last.roll - mean) * 180.0 / .pi
     }
 
-    private var controlButtons: some View {
-        VStack(spacing: 12) {
-            if !recorder.isRecording {
-                Button {
-                    startCalibration()
-                } label: {
-                    Label("Calibrate & Record", systemImage: "figure.skiing.downhill")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-            } else {
-                Button(role: .destructive) {
-                    calibrationTimer?.invalidate()
-                    calibrationTimer = nil
-                    if let finished = recorder.stop() {
-                        modelContext.insert(finished)
-                        try? modelContext.save()
-                    }
-                } label: {
-                    Label("Stop & Save", systemImage: "stop.circle")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(.red)
-                .controlSize(.large)
-            }
-        }
+    private var missingSide: BootSide? {
+        let hasLeft = buffer.samples.contains { $0.side == .left }
+        let hasRight = buffer.samples.contains { $0.side == .right }
+        if hasLeft && !hasRight { return .right }
+        if hasRight && !hasLeft { return .left }
+        return nil
     }
 
-    private func startCalibration() {
-        isCalibrating = true
-        waitingForBud = false
-        calibrationSamples = []
-        calibrationCountdown = 3
-        motion.startIfNeeded()
-        // Collect samples during countdown (recorder re-assigns onSample in start()).
-        motion.onSample = { sample in
-            calibrationSamples.append(sample)
-            if calibrationSamples.count > 600 {
-                calibrationSamples.removeFirst(calibrationSamples.count - 300)
-            }
+    private func finish() {
+        guard !finished else { return }
+        let samples = buffer.samples
+        if samples.isEmpty {
+            // Nothing captured yet (motion not available or buds asleep) —
+            // keep the timer alive so a late stream can still calibrate.
+            waiting = true
+            return
         }
-        calibrationTimer?.invalidate()
-        calibrationTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { timer in
-            if calibrationCountdown > 0 {
-                calibrationCountdown -= 1
-                calibrationTick += 1
-                return
-            }
-            // Countdown done: only finish when BOTH buds have delivered samples.
-            if calibrationMissingSide == nil {
-                timer.invalidate()
-                calibrationTimer = nil
-                finishCalibration()
-            } else {
-                waitingForBud = true // keep collecting; UI shows the case-trick hint
-                calibrationTick += 1  // keep the live calibration angles refreshing
-            }
-        }
+        finished = true
+        timer?.invalidate()
+        timer = nil
+        onComplete(samples)
     }
 
-    private func finishCalibration() {
-        motion.calibrate(samples: calibrationSamples)
-        isCalibrating = false
-        waitingForBud = false
-        calibrationSamples = []
-        calibrationTimer?.invalidate()
-        calibrationTimer = nil
-        recorder.start()
+    private func cancel() {
+        finished = true
+        timer?.invalidate()
+        timer = nil
+        onCancel()
+    }
+}
+
+/// Reference-type sample buffer so high-rate samples don't touch SwiftUI state.
+private final class CalibrationBuffer {
+    private(set) var samples: [BootSample] = []
+
+    func add(_ sample: BootSample) {
+        samples.append(sample)
+        if samples.count > 900 {
+            samples.removeFirst(samples.count - 450)
+        }
     }
 }

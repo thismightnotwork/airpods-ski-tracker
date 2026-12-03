@@ -17,14 +17,18 @@ struct MotionPoint: Codable {
     var t: Double      // seconds since run start
     var side: Int      // 0 = left boot, 1 = right boot
     var x: Double; var y: Double; var z: Double; var w: Double // quaternion
+    /// Signed baseline-relative roll (degrees) captured at record time.
+    /// Optional so motion logs written by earlier builds still decode.
+    var rollDeg: Double?
 
     var quat: simd_quatd { simd_quatd(vector: simd_double4(x, y, z, w)) }
 
-    init(t: Double, side: Int, quat: simd_quatd) {
+    init(t: Double, side: Int, quat: simd_quatd, rollDeg: Double? = nil) {
         let v = quat.vector
         self.t = t
         self.side = side
         self.x = v.x; self.y = v.y; self.z = v.z; self.w = v.w
+        self.rollDeg = rollDeg
     }
 }
 

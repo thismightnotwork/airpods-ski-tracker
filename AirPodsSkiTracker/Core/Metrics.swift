@@ -7,7 +7,8 @@ enum SkiMetrics {
     static func earlyEdgingScore(_ series: [Double]) -> Double {
         guard series.count > 4 else { return 0 }
         let peakIdx = series.enumerated().max(by: { $0.element < $1.element })?.offset ?? 0
-        return Double(peakIdx) / Double(series.count)
+        // Peak at the very start → 1 (earliest), peak at the end → 0.
+        return 1 - Double(peakIdx) / Double(series.count - 1)
     }
 
     /// 0..1 similarity between left and right edge angles (1 = identical).
@@ -19,14 +20,24 @@ enum SkiMetrics {
         return denom > 0 ? 1 - abs(lMean - rMean) / denom : 0
     }
 
-    /// Convert an acceleration magnitude (m/s^2) to g.
+    /// `CMDeviceMotion.userAcceleration` is already expressed in g, so this is
+    /// an identity helper kept for clarity at call sites.
     static func gForce(from accelMagnitude: Double) -> Double {
-        accelMagnitude / 9.81
+        accelMagnitude
     }
 
     /// Baseline-corrected edge angle in degrees.
     static func edgeAngleDegrees(roll: Double, baseline: Double) -> Double {
         (roll - baseline) * 180.0 / .pi
+    }
+
+    /// Shortest signed difference between two GPS courses (degrees, clockwise
+    /// from north). Positive = turned right, negative = turned left.
+    static func courseDelta(from start: Double, to end: Double) -> Double {
+        var d = (end - start).truncatingRemainder(dividingBy: 360)
+        if d > 180 { d -= 360 }
+        if d < -180 { d += 360 }
+        return d
     }
 
     // MARK: Quaternion attitude (3D boot preview)

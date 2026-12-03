@@ -10,40 +10,52 @@ on:
 jobs:
   verify-swift:
     name: Verify Swift (typecheck + core tests)
-    runs-on: macos-13
+    runs-on: macos-14
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
       - name: Select Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - name: Show toolchain
         run: |
-          sudo xcode-select -s /Applications/Xcode.app
           xcodebuild -version
           swift --version
 
-      - name: Typecheck ALL app sources (headless, no project needed)
+      - name: Typecheck iOS app sources (headless, no project needed)
         run: |
-          # Compiles every Swift file against the iOS Simulator SDK in
+          # Compiles every iOS Swift file against the iOS Simulator SDK in
           # -typecheck mode: catches type errors across the whole app in
           # seconds, before any xcodebuild/XcodeGen step runs.
           xcrun --sdk iphonesimulator swiftc -typecheck \
             -target arm64-apple-ios17.0-simulator \
-            $(find AirPodsSkiTracker AirPodsSkiTrackerWatch -name '*.swift')
+            $(find AirPodsSkiTracker -name '*.swift')
+
+      - name: Typecheck watch app sources
+        run: |
+          xcrun --sdk watchsimulator swiftc -typecheck \
+            -target arm64-apple-watchos10.0-simulator \
+            $(find AirPodsSkiTrackerWatch -name '*.swift')
 
       - name: Core metric + mesh tests
         run: bash Scripts/verify_core.sh
 
   build-ios:
     name: Build iOS app (Xcode, full)
-    runs-on: macos-13
+    runs-on: macos-14
     needs: verify-swift
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
       - name: Select Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - name: Show toolchain
         run: |
-          sudo xcode-select -s /Applications/Xcode.app
           xcodebuild -version
           swift --version
 
@@ -65,7 +77,7 @@ jobs:
           xcodebuild \
             -project AirPodsSkiTracker.xcodeproj \
             -scheme AirPodsSkiTracker \
-            -destination 'platform=iOS Simulator,name=iPhone 15' \
+            -destination 'generic/platform=iOS Simulator' \
             -configuration Debug \
             CODE_SIGNING_ALLOWED=NO \
             build

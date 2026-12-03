@@ -19,10 +19,23 @@ private final class ReplayLinkProxy: NSObject {
 @Observable
 final class ReplayEngine {
     var isPlaying = false
+    /// Frame-accurate playhead, advanced every display frame.
     var playhead: Double = 0
+    /// Throttled copy of `playhead` for SwiftUI (~4 Hz) so the controls and
+    /// time labels don't re-render the whole screen at 30 Hz.
+    var uiPlayhead: Double = 0
     var speed: Double = 1
     var duration: Double = 0
     var hasTrack = false
+
+    init(run: Run? = nil) {
+        guard let run,
+              let data = run.trackData,
+              let pts = try? JSONDecoder().decode([TrackPoint].self, from: data),
+              pts.count >= 2 else { return }
+        duration = pts[pts.count - 1].t
+        hasTrack = true
+    }
 }
 
 /// 3D replay of a recorded run: the GPS track becomes the slope, the skier
@@ -30,17 +43,31 @@ final class ReplayEngine {
 /// baseline-relative motion.
 struct RunReplayView: View {
     let run: Run
-    @State private var engine = ReplayEngine()
+    @State private var engine: ReplayEngine
+
+    init(run: Run) {
+        self.run = run
+        _engine = State(initialValue: ReplayEngine(run: run))
+    }
 
     var body: some View {
-        VStack(spacing: 16) {
+        ZStack {
+            AppBackground()
             if engine.hasTrack {
-                ReplaySceneView(run: run, engine: engine)
-                    .frame(maxWidth: .infinity)
-                    .frame(minHeight: 360)
-                    .background(.regularMaterial)
-                    .clipShape(RoundedRectangle(cornerRadius: 16))
-                controls
+                VStack(spacing: 14) {
+                    ReplaySceneView(run: run, engine: engine)
+                        .frame(maxWidth: .infinity)
+                        .frame(minHeight: 380)
+                        .background(Theme.card)
+                        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                                .strokeBorder(Theme.cardStroke, lineWidth: 1)
+                        )
+                    controls
+                    Spacer(minLength: 0)
+                }
+                .padding(16)
             } else {
                 ContentUnavailableView(
                     "No GPS track",
@@ -49,25 +76,29 @@ struct RunReplayView: View {
                 )
             }
         }
-        .padding()
         .navigationTitle("3D Replay")
+        .navigationBarTitleDisplayMode(.inline)
         .onDisappear { engine.isPlaying = false }
     }
 
     private var controls: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 12) {
             HStack {
                 Button {
                     if !engine.isPlaying && engine.playhead >= engine.duration {
                         engine.playhead = 0
+                        engine.uiPlayhead = 0
                     }
                     engine.isPlaying.toggle()
                 } label: {
                     Label(engine.isPlaying ? "Pause" : "Play",
                           systemImage: engine.isPlaying ? "pause.fill" : "play.fill")
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(FilledButtonStyle(tint: Theme.ice))
+                .frame(width: 150)
+
                 Spacer()
+
                 Picker("Speed", selection: Binding(
                     get: { engine.speed },
                     set: { engine.speed = $0 }
@@ -77,20 +108,35 @@ struct RunReplayView: View {
                     Text("4×").tag(4.0)
                 }
                 .pickerStyle(.segmented)
-                .frame(width: 170)
+                .frame(width: 150)
             }
+
             Slider(value: Binding(
-                get: { engine.playhead },
-                set: { engine.playhead = $0 }
+                get: { engine.uiPlayhead },
+                set: {
+                    engine.playhead = $0
+                    engine.uiPlayhead = $0
+                }
             ), in: 0...max(engine.duration, 0.1))
+            .tint(Theme.ice)
+
             HStack {
-                Text(Self.timeString(engine.playhead))
+                Text(Self.timeString(engine.uiPlayhead))
                 Spacer()
                 Text(Self.timeString(engine.duration))
             }
-            .font(.caption.monospacedDigit())
-            .foregroundStyle(.secondary)
+            .font(.system(size: 12, weight: .medium, design: .monospaced))
+            .foregroundStyle(Theme.secondaryText)
         }
+        .padding(16)
+        .background(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(Theme.card.opacity(0.86))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .strokeBorder(Theme.cardStroke, lineWidth: 1)
+        )
     }
 
     private static func timeString(_ t: Double) -> String {
@@ -145,6 +191,8 @@ final class ReplayCoordinator: NSObject {
     private var cameraNode = SCNNode()
     private var displayLink: CADisplayLink?
     private var lastFrameTime: CFTimeInterval = 0
+    /// Timestamp of the last throttled SwiftUI playhead publish (~4 Hz).
+    private var lastUIPublish: CFTimeInterval = 0
 
     init(run: Run, engine: ReplayEngine) {
         self.engine = engine
@@ -165,8 +213,10 @@ final class ReplayCoordinator: NSObject {
            pts.count >= 2 {
             points = pts
             positions = ReplayMath.localPositions(pts)
-            engine.duration = pts[pts.count - 1].t
-            engine.hasTrack = true
+            // The view's engine already decoded this; only fill in if needed
+            // (avoids mutating observed state while SwiftUI is updating).
+            if engine.duration <= 0 { engine.duration = pts[pts.count - 1].t }
+            if !engine.hasTrack { engine.hasTrack = true }
         }
         if let data = run.motionLogData,
            let log = try? JSONDecoder().decode([MotionPoint].self, from: data) {
@@ -188,14 +238,22 @@ final class ReplayCoordinator: NSObject {
     }
 
     func tick(_ link: CADisplayLink) {
-        let dt = lastFrameTime == 0 ? 0 : link.timestamp - lastFrameTime
+        // Clamp dt so returning from the background (or a stalled frame) can't
+        // teleport the playhead to the end of the run.
+        let dt = lastFrameTime == 0 ? 0 : min(link.timestamp - lastFrameTime, 0.1)
         lastFrameTime = link.timestamp
         if engine.isPlaying {
             engine.playhead += dt * engine.speed
             if engine.playhead >= engine.duration {
                 engine.playhead = engine.duration
                 engine.isPlaying = false
+                engine.uiPlayhead = engine.duration
             }
+        }
+        // Throttle the SwiftUI-facing playhead to ~4 Hz.
+        if link.timestamp - lastUIPublish >= 0.25 {
+            lastUIPublish = link.timestamp
+            engine.uiPlayhead = engine.playhead
         }
         placeSkier(at: engine.playhead)
     }
@@ -213,11 +271,14 @@ final class ReplayCoordinator: NSObject {
         let path = ReplayMath.ribbon(vertices: positions, width: 1.6, lift: 0.08)
         addRibbon(path, color: UIColor(red: 0.25, green: 0.55, blue: 0.95, alpha: 1))
 
-        // Skier: two full ski+boot models that lean with the recorded motion.
+        // Skier: two boots that lean with the recorded motion, spaced a
+        // realistic stance width apart.
         skier = SCNNode()
         leanLeft = SCNNode()
+        leanLeft.position = SCNVector3(-0.14, 0, 0)
         leanLeft.addChildNode(leftBoot)
         leanRight = SCNNode()
+        leanRight.position = SCNVector3(0.14, 0, 0)
         leanRight.addChildNode(rightBoot)
         skier.addChildNode(leanLeft)
         skier.addChildNode(leanRight)
@@ -287,22 +348,28 @@ final class ReplayCoordinator: NSObject {
         skier.position = SCNVector3(x: Float(pos.x), y: Float(pos.y + 0.65), z: Float(pos.z))
         skier.simdOrientation = simd_quatf(angle: Float(hit.heading), axis: simd_float3(0, 1, 0))
 
-        if let l = ReplayMath.nearestIn(leftLog, at: t) {
-            leftBoot.applyRelative(l.quat, ghost: false)
-        } else {
-            leftBoot.applyRelative(Self.identityQuat, ghost: false)
-        }
-        if let r = ReplayMath.nearestIn(rightLog, at: t) {
-            rightBoot.applyRelative(r.quat, ghost: false)
-        } else {
-            rightBoot.applyRelative(Self.identityQuat, ghost: false)
-        }
+        applyBoot(leftBoot, point: ReplayMath.nearestIn(leftLog, at: t))
+        applyBoot(rightBoot, point: ReplayMath.nearestIn(rightLog, at: t))
 
         // Chase camera: behind and above, looking at the skier.
         let back = simd_double3(-sin(hit.heading), 0, -cos(hit.heading))
-        let camPos = pos + back * 9.0 + simd_double3(0, 3.5, 0)
+        let camPos = pos + back * 4.5 + simd_double3(0, 1.7, 0)
         cameraNode.position = SCNVector3(x: Float(camPos.x), y: Float(camPos.y), z: Float(camPos.z))
         cameraNode.look(at: skier.position)
+    }
+
+    /// Replays the boot with the same signed roll the HUD showed at record
+    /// time. Older logs without `rollDeg` fall back to the relative quaternion.
+    private func applyBoot(_ boot: SkiBootNode, point: MotionPoint?) {
+        guard let point else {
+            boot.applyRelative(Self.identityQuat, ghost: true)
+            return
+        }
+        if let degrees = point.rollDeg {
+            boot.applyLean(degrees, ghost: false)
+        } else {
+            boot.applyRelative(point.quat, ghost: false)
+        }
     }
 
     private static let identityQuat = simd_quatd(ix: 0, iy: 0, iz: 0, r: 1)
