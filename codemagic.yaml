@@ -10,13 +10,24 @@ workflows:
         BUNDLE_ID: "com.airpodsskitracker.app"
     scripts:
       - name: Install XcodeGen
-        script: brew install xcodegen
+        script: |
+          set -euo pipefail
+          brew install xcodegen || brew upgrade xcodegen
+
+      - name: Verify core logic (framework-free unit tests)
+        script: |
+          set -euo pipefail
+          bash Scripts/verify_core.sh
 
       - name: Generate Xcode project
-        script: xcodegen generate
+        script: |
+          set -euo pipefail
+          xcodegen generate
+          xcodebuild -list -project AirPodsSkiTracker.xcodeproj
 
       - name: Build iOS (device, unsigned)
         script: |
+          set -euo pipefail
           # Outputs to ./build so artifact globs below actually match.
           xcodebuild \
             -project AirPodsSkiTracker.xcodeproj \
@@ -31,18 +42,25 @@ workflows:
 
       - name: Package unsigned IPA
         script: |
+          set -euo pipefail
           # Zip the .app into an IPA (Payload folder) for AltStore / Sideloadly.
-          mkdir -p Payload
-          cp -r ./build/Build/Products/Release-iphoneos/AirPodsSkiTracker.app Payload/
+          APP_PATH=$(find ./build/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' | head -n 1)
+          if [ -z "$APP_PATH" ]; then
+            echo "No .app produced; refusing to package an empty IPA"
+            exit 1
+          fi
+          rm -rf Payload artifacts
+          mkdir -p Payload artifacts
+          cp -R "$APP_PATH" Payload/
           zip -r AirPodsSkiTracker.ipa Payload
-          mkdir -p artifacts
           mv AirPodsSkiTracker.ipa artifacts/
           mv Payload artifacts/Payload.app.zip
 
       - name: Copy project
         script: |
+          set -euo pipefail
           mkdir -p artifacts/project
-          cp -r AirPodsSkiTracker.xcodeproj artifacts/project/
+          cp -R AirPodsSkiTracker.xcodeproj artifacts/project/
 
     artifacts:
       - artifacts/**

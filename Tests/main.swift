@@ -167,7 +167,8 @@ for p in ski.positions {
     minZ = min(minZ, p.z); maxZ = max(maxZ, p.z); maxY = max(maxY, p.y)
 }
 assertEqual(maxZ - minZ, 1.7, "ski length spans 1.7 m", eps: 1e-6)
-assertEqual(maxY, 0.009 + 0.013, "ski top = camber + thickness at mid", eps: 1e-3)
+// Highest point is the tip, where baseY = tipRocker; the top sheet adds thickness.
+assertEqual(maxY, 0.055 + 0.013, "ski top = tip rocker + thickness", eps: 1e-3)
 
 let shell = BootMesh.shell()
 checkMesh(shell, "boot shell")

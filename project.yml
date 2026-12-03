@@ -7,6 +7,24 @@ options:
   xcodeVersion: "15.0"
   generateEmptyDirectories: true
 
+schemes:
+  AirPodsSkiTracker:
+    build:
+      targets:
+        AirPodsSkiTracker: all
+    run:
+      config: Debug
+    archive:
+      config: Release
+  AirPodsSkiTrackerWatch:
+    build:
+      targets:
+        AirPodsSkiTrackerWatch: all
+    run:
+      config: Debug
+    archive:
+      config: Release
+
 targets:
   AirPodsSkiTracker:
     type: application
