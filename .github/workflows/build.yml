@@ -30,12 +30,14 @@ jobs:
           # -typecheck mode: catches type errors across the whole app in
           # seconds, before any xcodebuild/XcodeGen step runs.
           xcrun --sdk iphonesimulator swiftc -typecheck \
+            -parse-as-library \
             -target arm64-apple-ios17.0-simulator \
             $(find AirPodsSkiTracker -name '*.swift')
 
       - name: Typecheck watch app sources
         run: |
           xcrun --sdk watchsimulator swiftc -typecheck \
+            -parse-as-library \
             -target arm64-apple-watchos10.0-simulator \
             $(find AirPodsSkiTrackerWatch -name '*.swift')
 
