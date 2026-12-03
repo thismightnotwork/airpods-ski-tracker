@@ -182,11 +182,11 @@ final class ReplayCoordinator: NSObject {
     private var leanRight = SCNNode()
     private var leftBoot = SkiBootNode(
         color: UIColor(red: 0.29, green: 0.56, blue: 0.85, alpha: 1),
-        podOnSide: -1
+        podOnSide: 1
     )
     private var rightBoot = SkiBootNode(
         color: UIColor(red: 1.00, green: 0.54, blue: 0.16, alpha: 1),
-        podOnSide: 1
+        podOnSide: -1
     )
     private var cameraNode = SCNNode()
     private var displayLink: CADisplayLink?
@@ -272,13 +272,14 @@ final class ReplayCoordinator: NSObject {
         addRibbon(path, color: UIColor(red: 0.25, green: 0.55, blue: 0.95, alpha: 1))
 
         // Skier: two boots that lean with the recorded motion, spaced a
-        // realistic stance width apart.
+        // realistic stance width apart. The chase camera films from behind,
+        // so screen-right is world −X: the right boot sits at −X here too.
         skier = SCNNode()
         leanLeft = SCNNode()
-        leanLeft.position = SCNVector3(-0.14, 0, 0)
+        leanLeft.position = SCNVector3(Float(BootLayout.x(sideIsRight: false, halfStance: 0.14)), 0, 0)
         leanLeft.addChildNode(leftBoot)
         leanRight = SCNNode()
-        leanRight.position = SCNVector3(0.14, 0, 0)
+        leanRight.position = SCNVector3(Float(BootLayout.x(sideIsRight: true, halfStance: 0.14)), 0, 0)
         leanRight.addChildNode(rightBoot)
         skier.addChildNode(leanLeft)
         skier.addChildNode(leanRight)
@@ -358,15 +359,19 @@ final class ReplayCoordinator: NSObject {
         cameraNode.look(at: skier.position)
     }
 
-    /// Replays the boot with the same signed roll the HUD showed at record
-    /// time. Older logs without `rollDeg` fall back to the relative quaternion.
+    /// Replays every axis the HUD tracked: edge (roll), fore/aft (pitch) and
+    /// rotation (yaw). Older logs without `rollDeg` fall back to the relative
+    /// quaternion; logs with roll but no pitch/yaw replay as roll-only.
     private func applyBoot(_ boot: SkiBootNode, point: MotionPoint?) {
         guard let point else {
             boot.applyRelative(Self.identityQuat, ghost: true)
             return
         }
-        if let degrees = point.rollDeg {
-            boot.applyLean(degrees, ghost: false)
+        if let edge = point.rollDeg {
+            boot.applyPose(edgeDeg: edge,
+                           pitchDeg: point.pitchDeg ?? 0,
+                           yawDeg: point.yawDeg ?? 0,
+                           ghost: false)
         } else {
             boot.applyRelative(point.quat, ghost: false)
         }

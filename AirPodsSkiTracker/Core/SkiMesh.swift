@@ -106,6 +106,15 @@ final class MeshBuilder {
 
 private func sgn(_ v: Double) -> Double { v < 0 ? -1 : 1 }
 
+/// Screen-space stance. Both 3D views film the skier from behind (looking
+/// along +Z), so the camera's right is world −X: the right boot must sit at
+/// −X to appear on the right-hand side of the screen.
+enum BootLayout {
+    static func x(sideIsRight: Bool, halfStance: Double = 0.28) -> Double {
+        sideIsRight ? -halfStance : halfStance
+    }
+}
+
 // MARK: - Ski
 
 enum SkiMesh {

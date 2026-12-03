@@ -214,7 +214,7 @@ final class RunRecorder {
     /// Last logged time per side. A single shared gate lets a rapid bud
     /// handover starve one boot out of the replay log entirely.
     private var lastLoggedMotionT: [BootSide: Double] = [:]
-    private let motionLogCap = 30000 // ~2.5 h at ~3.3 Hz
+    private let motionLogCap = 60000 // ~1.7 h at 10 Hz from one streaming bud
 
     // Live edge accumulation
     private var edgeSum: Double = 0
@@ -274,15 +274,22 @@ final class RunRecorder {
             // Decimated baseline-relative motion log for the 3D replay.
             let t = Date().timeIntervalSince(self.runStart)
             let last = self.lastLoggedMotionT[sample.side] ?? -Double.greatestFiniteMagnitude
-            if t - last >= 0.3,
+            if t - last >= 0.1,
                self.motionLog.count < self.motionLogCap,
                sample.side != .unknown,
                let baseline = self.motion.baselines[sample.side] {
                 self.lastLoggedMotionT[sample.side] = t
                 let rel = SkiMetrics.relativeAttitude(current: sample.quat, baseline: baseline.quat)
                 let side: Int = sample.side == .left ? 0 : 1
-                let rollDeg = SkiMetrics.edgeAngleDegrees(roll: sample.roll, baseline: baseline.roll)
-                self.motionLog.append(MotionPoint(t: t, side: side, quat: rel, rollDeg: rollDeg))
+                let angles = SkiMetrics.relativeAngles(
+                    roll: sample.roll, pitch: sample.pitch, yaw: sample.yaw,
+                    baselineRoll: baseline.roll, baselinePitch: baseline.pitch,
+                    baselineYaw: baseline.yaw
+                )
+                self.motionLog.append(MotionPoint(t: t, side: side, quat: rel,
+                                                  rollDeg: angles.edge,
+                                                  pitchDeg: angles.pitch,
+                                                  yawDeg: angles.yaw))
             }
 
             self.publishLive()
@@ -398,10 +405,11 @@ final class RunRecorder {
         return sample.rotationRateMagnitude > 0.35
     }
 
-    /// Publishes the recording HUD at most ~5 Hz.
+    /// Publishes the recording HUD at most ~10 Hz so turn/speed stats keep up
+    /// with the motion stream instead of looking frozen.
     private func publishLive(force: Bool = false) {
         let now = Date()
-        if !force, now.timeIntervalSince(lastLivePublish) < 0.2 { return }
+        if !force, now.timeIntervalSince(lastLivePublish) < 0.1 { return }
         lastLivePublish = now
         // Expire speed/course if location updates have stalled.
         if let d = lastLocationDate, now.timeIntervalSince(d) > 2.5 {

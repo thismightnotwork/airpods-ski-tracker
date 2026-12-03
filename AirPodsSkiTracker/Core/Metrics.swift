@@ -31,6 +31,21 @@ enum SkiMetrics {
         (roll - baseline) * 180.0 / .pi
     }
 
+    /// Baseline-relative attitude of a boot in degrees, for every axis:
+    /// `edge` = roll about the forward axis, `pitch` = fore/aft lean,
+    /// `yaw` = rotation. Shortest-angle wrapping on pitch/yaw means crossing
+    /// ±180° doesn't flip the direction.
+    static func relativeAngles(roll: Double, pitch: Double, yaw: Double,
+                               baselineRoll: Double, baselinePitch: Double,
+                               baselineYaw: Double) -> (edge: Double, pitch: Double, yaw: Double) {
+        let k = 180.0 / .pi
+        return (
+            (roll - baselineRoll) * k,
+            courseDelta(from: baselinePitch * k, to: pitch * k),
+            courseDelta(from: baselineYaw * k, to: yaw * k)
+        )
+    }
+
     /// Shortest signed difference between two GPS courses (degrees, clockwise
     /// from north). Positive = turned right, negative = turned left.
     static func courseDelta(from start: Double, to end: Double) -> Double {

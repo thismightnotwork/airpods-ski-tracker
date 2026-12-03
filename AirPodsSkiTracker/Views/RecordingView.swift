@@ -221,14 +221,18 @@ struct RecordingView: View {
                 degrees: motion.hud.leftAngle,
                 estimated: motion.hud.leftEstimated,
                 live: motion.hud.leftLive,
-                calibrated: motion.baselines[.left] != nil
+                calibrated: motion.baselines[.left] != nil,
+                pitchDegrees: motion.hud.leftPitch,
+                yawDegrees: motion.hud.leftYaw
             )
             AngleCard(
                 side: .right,
                 degrees: motion.hud.rightAngle,
                 estimated: motion.hud.rightEstimated,
                 live: motion.hud.rightLive,
-                calibrated: motion.baselines[.right] != nil
+                calibrated: motion.baselines[.right] != nil,
+                pitchDegrees: motion.hud.rightPitch,
+                yawDegrees: motion.hud.rightYaw
             )
         }
     }

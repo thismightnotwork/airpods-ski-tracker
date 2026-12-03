@@ -35,6 +35,35 @@ assertEqual(SkiMetrics.courseDelta(from: 0, to: 180), 180, "courseDelta 180 keep
 assertEqual(SkiMetrics.courseDelta(from: 0, to: 190), -170, "courseDelta takes the short way")
 assertEqual(SkiMetrics.courseDelta(from: 90, to: 90), 0, "courseDelta same heading")
 
+// relativeAngles: every axis is signed and baseline-relative
+let neutral = (roll: 0.0, pitch: 0.0, yaw: 0.0)
+let rightLean = SkiMetrics.relativeAngles(roll: .pi / 6, pitch: .pi / 9, yaw: .pi / 4,
+                                          baselineRoll: neutral.roll,
+                                          baselinePitch: neutral.pitch,
+                                          baselineYaw: neutral.yaw)
+assertEqual(rightLean.edge, 30, "relativeAngles positive edge = right")
+assertEqual(rightLean.pitch, 20, "relativeAngles positive pitch = forward", eps: 1e-9)
+assertEqual(rightLean.yaw, 45, "relativeAngles positive yaw", eps: 1e-9)
+let leftLean = SkiMetrics.relativeAngles(roll: -.pi / 6, pitch: -.pi / 9, yaw: -.pi / 4,
+                                         baselineRoll: neutral.roll,
+                                         baselinePitch: neutral.pitch,
+                                         baselineYaw: neutral.yaw)
+assertEqual(leftLean.edge, -30, "relativeAngles negative edge = left")
+assertEqual(leftLean.pitch, -20, "relativeAngles negative pitch = back", eps: 1e-9)
+assertEqual(leftLean.yaw, -45, "relativeAngles negative yaw", eps: 1e-9)
+let wrapped = SkiMetrics.relativeAngles(roll: 0, pitch: -.pi * 170 / 180, yaw: .pi * 175 / 180,
+                                        baselineRoll: 0,
+                                        baselinePitch: .pi * 170 / 180,
+                                        baselineYaw: -.pi * 175 / 180)
+assertEqual(wrapped.edge, 0, "relativeAngles edge stays 0")
+assertEqual(wrapped.pitch, 20, "relativeAngles pitch wraps short way", eps: 1e-9)
+assertEqual(wrapped.yaw, -10, "relativeAngles yaw wraps short way", eps: 1e-9)
+
+// Right boot must render on screen-right (world −X from the behind camera).
+assertEqual(BootLayout.x(sideIsRight: true), -0.28, "right boot is at −X")
+assertEqual(BootLayout.x(sideIsRight: false), 0.28, "left boot is at +X")
+assertEqual(BootLayout.x(sideIsRight: true, halfStance: 0.14), -0.14, "right boot stance override")
+
 // Quaternion attitude math
 let ident = simd_quatd(ix: 0, iy: 0, iz: 0, r: 1)
 let qz90 = simd_quatd(angle: .pi / 2, axis: simd_double3(0, 0, 1))
@@ -101,15 +130,17 @@ if ReplayMath.nearest(points: mp, side: 0, at: 1.0) == nil { print("PASS: neares
 // MotionPoint quat roundtrip
 assertEqual(mp[1].quat.vector.x, 0.1, "MotionPoint quat roundtrip", eps: 1e-9)
 
-// MotionPoint rollDeg roundtrip + legacy logs (no rollDeg) still decode
-let rp = MotionPoint(t: 1, side: 0, quat: ident, rollDeg: 42.5)
+// MotionPoint all-axis roundtrip + legacy logs (no angle fields) still decode
+let rp = MotionPoint(t: 1, side: 0, quat: ident, rollDeg: 42.5, pitchDeg: -12, yawDeg: 33)
 assertEqual(rp.rollDeg ?? -1, 42.5, "MotionPoint rollDeg roundtrip")
+assertEqual(rp.pitchDeg ?? -1, -12, "MotionPoint pitchDeg roundtrip")
+assertEqual(rp.yawDeg ?? -1, 33, "MotionPoint yawDeg roundtrip")
 let legacyJSON = #"{"t":0,"side":0,"x":0,"y":0,"z":0,"w":1}"#.data(using: .utf8)!
 if let decoded = try? JSONDecoder().decode(MotionPoint.self, from: legacyJSON),
-   decoded.rollDeg == nil {
-    print("PASS: legacy MotionPoint decodes without rollDeg")
+   decoded.rollDeg == nil, decoded.pitchDeg == nil, decoded.yawDeg == nil {
+    print("PASS: legacy MotionPoint decodes without angle fields")
 } else {
-    print("FAIL: legacy MotionPoint should decode with nil rollDeg"); exit(1)
+    print("FAIL: legacy MotionPoint should decode with nil angle fields"); exit(1)
 }
 
 // --- SkiMesh / BootMesh ---

@@ -86,8 +86,9 @@ final class MotionManager: NSObject {
     /// Whether a bud has EVER streamed this session (drives the swap hint).
     private(set) var everSeenBySide: [BootSide: Bool] = [:]
 
-    /// Cheap UI snapshot, refreshed at most ~4 Hz. Views read this instead of
-    /// `samples` / `isBudLive()` so SwiftUI re-renders stay throttled.
+    /// Cheap UI snapshot, refreshed at ~12 Hz. Views read this instead of
+    /// `samples` / `isBudLive()` so SwiftUI re-renders stay throttled. The 3D
+    /// view deliberately bypasses this and reads the newest sample per frame.
     struct HUD {
         var receiving = false
         var leftLive = false
@@ -96,6 +97,12 @@ final class MotionManager: NSObject {
         var rightSeen = false
         var leftAngle: Double = 0
         var rightAngle: Double = 0
+        /// Fore/aft lean (pitch) in degrees, signed and baseline-relative.
+        var leftPitch: Double = 0
+        var rightPitch: Double = 0
+        /// Rotation (yaw) in degrees, signed and baseline-relative.
+        var leftYaw: Double = 0
+        var rightYaw: Double = 0
         var leftEstimated = false
         var rightEstimated = false
     }
@@ -214,12 +221,28 @@ final class MotionManager: NSObject {
         return Date().timeIntervalSince(last) < window
     }
 
-    /// Refreshes `hud`, throttled to ~4 Hz. Called on the main thread whenever
+    /// Best pose source for one boot. The live 3D view calls this once per
+    /// display frame so it follows the ~12–25 Hz sensor stream instead of the
+    /// throttled SwiftUI snapshot. When only one bud is streaming, the other
+    /// boot is a marked, display-only estimate.
+    func poseFor(_ side: BootSide) -> (sample: BootSample?, baseline: BootBaseline?, estimated: Bool) {
+        if isBudLive(side), let s = latestBySide[side], let b = baselines[side] {
+            return (s, b, false)
+        }
+        let other: BootSide = side == .left ? .right : .left
+        if isBudLive(other), let s = latestBySide[other], let b = baselines[other] {
+            return (s, b, true)
+        }
+        // Nothing fresh: callers render upright instead of holding a stale angle.
+        return (nil, nil, false)
+    }
+
+    /// Refreshes `hud`, throttled to ~12 Hz. Called on the main thread whenever
     /// a sample arrives and by `hudTimer` so the live flags expire even if the
     /// active bud stops streaming mid-handover.
     private func publishHUD(force: Bool = false) {
         let now = Date()
-        if !force, now.timeIntervalSince(lastHudPublish) < 0.20 { return }
+        if !force, now.timeIntervalSince(lastHudPublish) < 0.08 { return }
         lastHudPublish = now
 
         var h = HUD()
@@ -229,44 +252,41 @@ final class MotionManager: NSObject {
         h.leftSeen = everSeenBySide[.left] == true
         h.rightSeen = everSeenBySide[.right] == true
 
-        func measuredAngle(_ side: BootSide) -> Double? {
-            guard let s = latestBySide[side], let base = baselineRoll[side] else { return nil }
-            return (s.roll - base) * 180.0 / .pi
-        }
-        /// Display-only estimate: while one bud streams, the other boot's roll
-        /// plane is nearly identical, so the streaming bud's angle stands in.
-        func estimatedAngle(_ side: BootSide) -> Double? {
-            let other: BootSide = side == .left ? .right : .left
-            guard isBudLive(other), let s = latestBySide[other], let base = baselineRoll[other] else { return nil }
-            return (s.roll - base) * 180.0 / .pi
-        }
-
-        // If neither bud is live, leave the angle at zero: holding the last
-        // reading forever makes a dead boot look like it is still carving.
-        if isBudLive(.left), let a = measuredAngle(.left) {
-            h.leftAngle = a
-            h.leftLive = true
-        } else if let e = estimatedAngle(.left) {
-            h.leftAngle = e
-            h.leftEstimated = true
+        func apply(_ side: BootSide, to angles: inout (edge: Double, pitch: Double, yaw: Double)) {
+            let pose = poseFor(side)
+            guard let s = pose.sample, let b = pose.baseline else { return }
+            angles = SkiMetrics.relativeAngles(
+                roll: s.roll, pitch: s.pitch, yaw: s.yaw,
+                baselineRoll: b.roll, baselinePitch: b.pitch, baselineYaw: b.yaw
+            )
+            if side == .left {
+                h.leftLive = !pose.estimated
+                h.leftEstimated = pose.estimated
+            } else {
+                h.rightLive = !pose.estimated
+                h.rightEstimated = pose.estimated
+            }
         }
 
-        if isBudLive(.right), let a = measuredAngle(.right) {
-            h.rightAngle = a
-            h.rightLive = true
-        } else if let e = estimatedAngle(.right) {
-            h.rightAngle = e
-            h.rightEstimated = true
-        }
+        var left: (edge: Double, pitch: Double, yaw: Double) = (0, 0, 0)
+        var right: (edge: Double, pitch: Double, yaw: Double) = (0, 0, 0)
+        apply(.left, to: &left)
+        h.leftAngle = left.edge
+        h.leftPitch = left.pitch
+        h.leftYaw = left.yaw
+        apply(.right, to: &right)
+        h.rightAngle = right.edge
+        h.rightPitch = right.pitch
+        h.rightYaw = right.yaw
 
         hud = h
     }
 
-    /// Runs a light 4 Hz timer on the main run loop so the HUD updates even
+    /// Runs a light 10 Hz timer on the main run loop so the HUD updates even
     /// when no samples are arriving (stream handover, bud removed, etc.).
     private func startHUDTimer() {
         guard hudTimer == nil else { return }
-        let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: 0.10, repeats: true) { [weak self] _ in
             self?.publishHUD(force: true)
         }
         RunLoop.main.add(timer, forMode: .common)
@@ -356,8 +376,11 @@ final class MotionManager: NSObject {
     /// Returns 0 for a side that was never calibrated, so a late-streaming or
     /// uncalibrated bud can't inject raw roll into turns/metrics.
     func edgeAngleDegrees(_ sample: BootSample) -> Double {
-        guard let base = baselineRoll[sample.side] else { return 0 }
-        return (sample.roll - base) * 180.0 / .pi
+        guard let base = baselines[sample.side] else { return 0 }
+        return SkiMetrics.relativeAngles(
+            roll: sample.roll, pitch: sample.pitch, yaw: sample.yaw,
+            baselineRoll: base.roll, baselinePitch: base.pitch, baselineYaw: base.yaw
+        ).edge
     }
 }
 

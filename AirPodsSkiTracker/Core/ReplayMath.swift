@@ -20,15 +20,22 @@ struct MotionPoint: Codable {
     /// Signed baseline-relative roll (degrees) captured at record time.
     /// Optional so motion logs written by earlier builds still decode.
     var rollDeg: Double?
+    /// Baseline-relative fore/aft lean and rotation (degrees). Optional for
+    /// backward compatibility with logs from earlier builds.
+    var pitchDeg: Double?
+    var yawDeg: Double?
 
     var quat: simd_quatd { simd_quatd(vector: simd_double4(x, y, z, w)) }
 
-    init(t: Double, side: Int, quat: simd_quatd, rollDeg: Double? = nil) {
+    init(t: Double, side: Int, quat: simd_quatd, rollDeg: Double? = nil,
+         pitchDeg: Double? = nil, yawDeg: Double? = nil) {
         let v = quat.vector
         self.t = t
         self.side = side
         self.x = v.x; self.y = v.y; self.z = v.z; self.w = v.w
         self.rollDeg = rollDeg
+        self.pitchDeg = pitchDeg
+        self.yawDeg = yawDeg
     }
 }
 

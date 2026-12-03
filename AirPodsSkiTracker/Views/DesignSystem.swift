@@ -128,6 +128,9 @@ struct AngleCard: View {
     let estimated: Bool
     let live: Bool
     let calibrated: Bool
+    /// Fore/aft lean and rotation, signed and baseline-relative (degrees).
+    var pitchDegrees: Double = 0
+    var yawDegrees: Double = 0
 
     private var tint: Color { Theme.sideTint(side) }
     private var label: String { side == .left ? "LEFT BOOT" : "RIGHT BOOT" }
@@ -165,6 +168,10 @@ struct AngleCard: View {
                 Text(degrees >= 0 ? "Right edge" : "Left edge")
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(Theme.tertiaryText)
+                Text(String(format: "F/A %+.0f°   Rot %+.0f°", pitchDegrees, yawDegrees))
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(Theme.tertiaryText)
+                    .lineLimit(1)
                 LeanBar(degrees: degrees, tint: tint)
             } else {
                 Text("—")

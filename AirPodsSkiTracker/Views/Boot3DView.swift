@@ -14,7 +14,7 @@ struct Boot3DView: UIViewRepresentable {
         // 2× MSAA is plenty at preview scale and much cheaper than 4×.
         view.antialiasingMode = .multisampling2X
         view.isUserInteractionEnabled = false
-        view.preferredFramesPerSecond = 30
+        view.preferredFramesPerSecond = 60
         context.coordinator.attach()
         return view
     }
@@ -36,11 +36,11 @@ struct Boot3DView: UIViewRepresentable {
             self.motion = motion
             leftBoot = SkiBootNode(
                 color: UIColor(red: 0.29, green: 0.56, blue: 0.85, alpha: 1),
-                podOnSide: -1
+                podOnSide: 1
             )
             rightBoot = SkiBootNode(
                 color: UIColor(red: 1.00, green: 0.54, blue: 0.16, alpha: 1),
-                podOnSide: 1
+                podOnSide: -1
             )
             super.init()
             setupScene()
@@ -56,7 +56,7 @@ struct Boot3DView: UIViewRepresentable {
             // the proxy the coordinator could never deallocate.
             let proxy = DisplayLinkProxy(target: self)
             let link = CADisplayLink(target: proxy, selector: #selector(DisplayLinkProxy.tick))
-            link.preferredFramesPerSecond = 30
+            link.preferredFramesPerSecond = 60
             link.add(to: .main, forMode: .common)
             displayLink = link
         }
@@ -73,14 +73,22 @@ struct Boot3DView: UIViewRepresentable {
             applyBoot(rightBoot, side: .right)
         }
 
-        /// Drives each boot from the same baseline-relative edge angle the HUD
-        /// shows, so the model and the number can never disagree. While one bud
-        /// streams, the other boot is drawn as a translucent estimate.
+        /// Reads the newest sample per bud every frame — not the throttled HUD —
+        /// and applies all three axes. This is why the model now moves at the
+        /// sensor's rate (~12–25 Hz) instead of lagging behind the numbers.
+        /// While one bud streams, the other boot is a translucent estimate.
         private func applyBoot(_ boot: SkiBootNode, side: BootSide) {
-            let isLeft = side == .left
-            let angle = isLeft ? motion.hud.leftAngle : motion.hud.rightAngle
-            let estimated = isLeft ? motion.hud.leftEstimated : motion.hud.rightEstimated
-            boot.applyLean(angle, ghost: estimated)
+            let pose = motion.poseFor(side)
+            guard let s = pose.sample, let b = pose.baseline else {
+                boot.applyPose(edgeDeg: 0, pitchDeg: 0, yawDeg: 0, ghost: false)
+                return
+            }
+            let a = SkiMetrics.relativeAngles(
+                roll: s.roll, pitch: s.pitch, yaw: s.yaw,
+                baselineRoll: b.roll, baselinePitch: b.pitch, baselineYaw: b.yaw
+            )
+            boot.applyPose(edgeDeg: a.edge, pitchDeg: a.pitch, yawDeg: a.yaw,
+                           ghost: pose.estimated)
         }
 
         private func setupScene() {
@@ -98,15 +106,17 @@ struct Boot3DView: UIViewRepresentable {
             floorNode.position = SCNVector3(0, -0.65, 0)
             scene.rootNode.addChildNode(floorNode)
 
-            // Boots (toes point forward, +Z). A ski stance is ~30 cm apart.
+            // Boots (toes point forward, +Z). A ski stance is ~56 cm apart.
+            // Camera is behind the skier, so screen-right is world −X: the
+            // right boot goes at −X and the left boot at +X.
             let leftNode = SCNNode()
             leftNode.addChildNode(leftBoot)
-            leftNode.position = SCNVector3(-0.28, 0, 0)
+            leftNode.position = SCNVector3(Float(BootLayout.x(sideIsRight: false)), 0, 0)
             scene.rootNode.addChildNode(leftNode)
 
             let rightNode = SCNNode()
             rightNode.addChildNode(rightBoot)
-            rightNode.position = SCNVector3(0.28, 0, 0)
+            rightNode.position = SCNVector3(Float(BootLayout.x(sideIsRight: true)), 0, 0)
             scene.rootNode.addChildNode(rightNode)
 
             // Camera BEHIND the skier (heels side): toes point +Z, so the
@@ -168,7 +178,8 @@ private final class DisplayLinkProxy: NSObject {
 final class SkiBootNode: SCNNode {
     private let anklePivot = SCNNode()
     private var current = simd_quatd(ix: 0, iy: 0, iz: 0, r: 1)
-    private var currentLean: Double = 0
+    /// Eased angles (x = fore/aft, y = rotation, z = edge), radians.
+    private var easedAngles = SIMD3<Float>(0, 0, 0)
 
     init(color: UIColor, podOnSide: Float) {
         super.init()
@@ -238,14 +249,31 @@ final class SkiBootNode: SCNNode {
         applyRelative(target, ghost: false)
     }
 
-    /// Drives the boot toward a ready-made relative attitude.
-    /// `ghost` renders the boot translucent — used for the estimated pose of a
-    /// boot whose bud isn't currently streaming (display-only guess).
+    /// Drives the boot with all three baseline-relative axes: edge (roll about
+    /// the forward +Z axis), fore/aft (pitch about X) and rotation (yaw about
+    /// Y). Called once per display frame, so the follow factor is light —
+    /// heavy easing is what made the model look laggy.
+    func applyPose(edgeDeg: Double, pitchDeg: Double, yawDeg: Double, ghost: Bool) {
+        let k = Float.pi / 180.0
+        let target = SIMD3<Float>(
+            Float(Self.clamp(pitchDeg, 45.0)) * k,
+            Float(Self.clamp(yawDeg, 90.0)) * k,
+            Float(Self.clamp(edgeDeg, 70.0)) * k
+        )
+        easedAngles += (target - easedAngles) * 0.5
+        anklePivot.eulerAngles = SCNVector3(easedAngles.x, easedAngles.y, easedAngles.z)
+        anklePivot.opacity = ghost ? 0.45 : 1.0
+    }
+
+    private static func clamp(_ v: Double, _ limit: Double) -> Double {
+        max(-limit, min(limit, v))
+    }
+
+    /// Fallback for older replay logs that only carry a relative quaternion.
+    /// `ghost` dims a boot whose bud wasn't streaming.
     func applyRelative(_ target: simd_quatd, ghost: Bool) {
-        // Reset the eased lean so a later applyLean starts from upright
-        // instead of lurching from a stale angle.
-        currentLean = 0
-        current = SkiMetrics.slerp(current, target, t: 0.3)
+        easedAngles = .zero
+        current = SkiMetrics.slerp(current, target, t: 0.5)
         let v = current.vector
         anklePivot.simdOrientation = simd_quatf(
             ix: Float(v.x), iy: Float(v.y), iz: Float(v.z), r: Float(v.w)
@@ -253,15 +281,9 @@ final class SkiBootNode: SCNNode {
         anklePivot.opacity = ghost ? 0.45 : 1.0
     }
 
-    /// Leans the boot around its forward (+Z) axis by a signed edge angle.
-    /// This is the same number the HUD shows, so the model always matches the
-    /// measurement. Positive degrees lean to the skier's right.
+    /// Roll-only replay of older logs. Positive degrees lean right on screen.
     func applyLean(_ degrees: Double, ghost: Bool) {
-        let clamped = max(-70.0, min(70.0, degrees))
-        let target = clamped * .pi / 180.0
-        currentLean += (target - currentLean) * 0.25
-        anklePivot.eulerAngles = SCNVector3(0, 0, Float(-currentLean))
-        anklePivot.opacity = ghost ? 0.45 : 1.0
+        applyPose(edgeDeg: degrees, pitchDeg: 0, yawDeg: 0, ghost: ghost)
     }
 
     // MARK: Geometry helpers
