@@ -1,0 +1,5 @@
+version: 1
+bundleID: com.airpodsskitracker.app
+product: AirPodsSkiTracker
+infoPath: AirPodsSkiTracker/XtoolInfo.plist
+iconPath: AirPodsSkiTracker/Assets.xcassets/AppIcon.appiconset/icon1024.png

@@ -38,6 +38,16 @@ v1 = record & review (no real-time coaching).
 - `.github/workflows/build.yml` typechecks every iOS and watchOS source, runs the core tests, then builds both targets with XcodeGen + Xcode.
 - Codemagic runs the same XcodeGen + unsigned device build and publishes an IPA under `artifacts/`.
 
+## Build with xtool (Linux / WSL / macOS without Xcode)
+This repo is also a SwiftPM package so it can be built with [xtool](https://xtool.sh):
+
+1. Install xtool and run `xtool setup` (authenticates with Apple and installs the Darwin SDK).  
+   The SDK must be built from Apple's `Xcode.xip`; if `xtool dev build` says "Now generating the Darwin SDK", point it at a downloaded Xcode with `xtool sdk install /path/to/Xcode.xip`.
+2. From the repo root: `xtool dev build` (add `--ipa` to produce an `.ipa`).
+3. The app entry point and all sources live under `AirPodsSkiTracker/`; `xtool.yml` carries the bundle ID, Info.plist merge, and app icon.
+
+Note: xtool targets iOS only. The companion watch app under `AirPodsSkiTrackerWatch/` still builds via Xcode/XcodeGen.
+
 ## Known limitations (v1)
 - Edge angles are estimates relative to gravity; slope is approximated from GPS + barometric altitude.
 - No pressure/weight distribution (AirPods have no pressure sensors) — biggest gap vs Carv.

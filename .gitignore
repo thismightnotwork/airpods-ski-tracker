@@ -16,6 +16,9 @@ build/
 .build/
 .swiftpm/
 
+# xtool
+.xtool/
+
 # macOS
 .DS_Store
 
